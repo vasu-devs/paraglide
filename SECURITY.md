@@ -12,6 +12,7 @@ Use ParaGlide only in windows and on sites where you have permission to act. A w
 | Vision | With `--vision` and `--model`, a verified active-window image can go to that same service. On Hyprland the rectangular region can show overlapping windows, notifications or the overlay. X11 reads the active window's drawable. |
 | Web window | The optional [ephemeral WebKit context](https://webkitgtk.org/reference/webkit2gtk/stable/ctor.WebContext.new_ephemeral.html) is separate from other browser profiles. Sites still contact their own servers and can load third-party resources. They can observe field edits before submission. |
 | Private desktop | Xvfb frames go to the viewer in memory. The separate profile is kept on disk, including app settings, documents and any cookies, history or caches the app saves. Typed text goes to the private clipboard. |
+| Visible words | In the private viewer only, explicit text-recognition commands send the active app image through a pipe to local Tesseract. They do not require a model or save screenshots. |
 | Exports | An explicit SVG export records the drawing, including text and annotations. It uses a new owner-only file. Backup and sync tools may still copy it. |
 
 Direct commands do not require a model. A loopback address alone doesn't guarantee that a server keeps data local. Use a trusted server with locally installed weights. To disable cloud features on a self-managed Ollama server, start it with `OLLAMA_NO_CLOUD=1 ollama serve`, as described in [Ollama's FAQ](https://docs.ollama.com/faq). Avoid shared or untrusted services, model aliases and remote proxies. ParaGlide won't start a server or pull models at runtime.
@@ -32,6 +33,8 @@ Direct commands do not require a model. A loopback address alone doesn't guarant
 In `control` mode, input goes through a Unix connection to the Xvfb process started for that session. The viewer checks its peer PID and user ID before each event. It never falls back to the host display. Automated clicks and drags are tied to one approval, the active window, focus, geometry and a small pixel sample at each endpoint. Focus inside a widget, overlays and changes elsewhere can escape those checks. Raw shortcuts, coordinates and text can affect anything reachable from the guest app, including sensitive fields. Review the live view before allowing a step.
 
 The private display separates input. It provides **no filesystem or network sandbox**. The applications are normal processes under your account. They can read files outside the separate profile and interact with other processes. Only use trusted apps with non-sensitive data. Keep the desktop visible during use. No approval is needed for your manual actions in the viewer. The guest clipboard can be read by other clients on that display. Profile directories are retained to preserve user data.
+
+A local vision model can propose one image-relative click or drag only after an explicit request in private mode with `--vision`. The viewer shows the destination or path for review. The program checks the original window, form state and target pixels again before applying input. Image matching can still be wrong. It doesn't establish what a button does.
 
 ## Stop and report
 

@@ -84,6 +84,10 @@ sudo apt install xvfb openbox python3-xlib mousepad
 
 Try **Type "First draft"**, **Press Ctrl+S**, or **Show grid** and **Click at 25 60**. Each click, paste, drag and shortcut needs a separate review. Replace Mousepad with an installed graphical application and its arguments. Use absolute paths for files.
 
+<img src="docs/images/private-control.png" width="760" alt="An actual app on a private display, with the proposed drag path and its approval prompt">
+
+For words painted directly onto an app's surface, try **Find text Drawing board** or **Click text Drawing board**. This optional feature uses local Tesseract and Pillow. See the [package list and limits](docs/commands.md#private-desktop).
+
 This creates a separate X server, clipboard, session bus and app profile. Apps still have your file and network permissions. Only launch software you trust. Save changes before confirming the end of a session. See [how private control works](docs/commands.md#private-desktop).
 
 **Open-ended requests.** Run a trusted local [Ollama](https://ollama.com/) server with a locally installed model that supports structured output. Start ParaGlide with `./bin/paraglide --model qwen2.5:3b-instruct`. Try “Point out where the recipient's email address belongs.” Every model-proposed change needs your approval. Active-window images require a separate `--vision` opt-in and a vision-capable model. Read [what gets shared](SECURITY.md) first.

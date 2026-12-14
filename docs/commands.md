@@ -39,6 +39,7 @@ Launch a trusted graphical app with `./bin/paraglide control -- APP [ARGUMENTS]`
 | Instruction | Effect inside the private display |
 | --- | --- |
 | Show grid · Hide grid | Overlay percentage guides |
+| Find text Drawing board · Click text Drawing board | Locate a unique phrase in the active window, or propose a click with a preview |
 | Click at 30 55 · Double click at 40 25 | Left click at percentages from the top left |
 | Right click at 242 340 px · Middle click at 25 75 | Specify exact pixels with a trailing px or pixels |
 | Drag from 10 40 to 72 50 | Press the left button, move along the line, then release |
@@ -48,6 +49,10 @@ Launch a trusted graphical app with `./bin/paraglide control -- APP [ARGUMENTS]`
 | Left then up then right | Send three arrow keys in order |
 
 The toolbar stays above the app. Click inside the app to take over with your own keyboard and mouse. Click the middle toolbar button and the instruction field to return to commands. The host compositor can reserve shortcuts. The viewer forwards only keys it receives and can map to the private keymap. Losing focus releases held input. During a review, cancel the proposed step before resuming manual input.
+
+For English text recognition, install `tesseract tesseract-data-eng python-pillow` on Arch or `tesseract-ocr tesseract-ocr-eng python3-pil` on Ubuntu. The explicit **Find text** and **Click text** commands read the active private app into memory. They require one confident, whole phrase on a single line. No model is involved. Small lettering, decorative fonts, repeated text or inaccessible window information can prevent a match.
+
+With a local vision model, `control --model MODEL --vision -- APP` also allows one proposed image click or drag for an explicit request such as “Click the round blue icon”. Check the preview. The model cannot issue raw keyboard events. Both visual input paths need an identifiable active window, a complete accessibility snapshot with no detected private fields, and unchanged target pixels at confirmation. Use the grid when the app cannot provide that information.
 
 Check **both the window and the focused field** in the viewer. A gesture can affect any part of the private screen. Clicks, drags, pasted text and shortcuts ask first even with `--hands-free`. Direct arrows, moves and wheel steps run immediately when typed. For speech they need review unless hands-free mode is enabled. A sent event is no guarantee the app acted on it. Check the app, or ask it to **Read** a named field.
 

@@ -123,16 +123,18 @@ def control_query(send, operation, **data):
     return response
 
 
-def operate(task, cmd, source):
+def operate(task, cmd, source, *, window=None, verify=None, description=""):
     """Prepare and review using the exact same virtual display and target."""
     screen = task.screen
     action = prepare(cmd, screen.w, screen.h)
-    initial = control_query(task.send, "preview", command=asdict(cmd))
+    initial = control_query(task.send, "preview", command=asdict(cmd), expected=window)
     simple = (action["op"] == "key" and len(action["keys"]) == 1 and
               action["keys"][0] in {"Left", "Up", "Right", "Down"})
     lightweight = simple or action["op"] in {"move", "wheel"}
     if source == "model" or not lightweight or (source == "speech" and not task.opts.get("hands_free")):
-        task.approve(prompt(action, initial["window"]))
+        task.approve(description + prompt(action, initial["window"]))
+    if verify:
+        verify()
     result = control_query(task.send, "apply", token=initial["token"])
     task.send("acted", text=result["text"])
     task.numbers = {}

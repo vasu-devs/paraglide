@@ -120,6 +120,8 @@ def parse(original: str) -> Command:
         return Command("undo")
     if low in {"show grid", "show the grid", "grid", "hide grid", "hide the grid"}:
         return Command("grid", text="hide" if low.startswith("hide") else "show")
+    if m := match(r"(find|locate|highlight|circle|point to|click|right click|double click) (?:the )?(?:visible |screen )?text (.+)"):
+        return Command("ocr", m[1].casefold(), unquote(m[2]))
     if low in {"go faster", "go even faster", "speed up", "faster", "go as fast as possible"}:
         return Command("faster")
     if low in {"go slower", "slow down", "slower"}:

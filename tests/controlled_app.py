@@ -12,6 +12,7 @@ assert Path(sys.argv[1]).parent.name.startswith("paraglide-test-")
 
 import gi
 gi.require_version("Gtk", "3.0")
+gi.require_version("Gdk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
 path = Path(sys.argv[1])
@@ -37,6 +38,7 @@ canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK | Gdk.EventMask.BUTTON_RELEASE
                   Gdk.EventMask.POINTER_MOTION_MASK | Gdk.EventMask.SCROLL_MASK)
 
 lines = []
+heading = "Drawing board"
 
 
 def draw(widget, cr):
@@ -53,7 +55,7 @@ def draw(widget, cr):
     cr.show_text("Subject")
     cr.set_font_size(28)
     cr.move_to(420, 82)
-    cr.show_text("Drawing board")
+    cr.show_text(heading)
     cr.set_line_width(6)
     cr.set_line_cap(1)
     cr.set_source_rgb(.02, .51, .72)
@@ -108,6 +110,11 @@ win.show_all()
 
 
 def change():
+    global heading
+    if path.with_suffix(".rename").exists() and heading == "Drawing board":
+        heading = "Sketch pad"
+        canvas.queue_draw()
+        record("renamed")
     if path.with_suffix(".change").exists():
         win.set_title("Replaced document")
         record("changed")

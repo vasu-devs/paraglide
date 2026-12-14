@@ -165,6 +165,25 @@ with desktop(sys.executable, str(root/"tests/controlled_app.py"), str(log)):
     session.submit("clear")
     print("PASS  Accessibility can independently read back the edited field on the guest bus", flush=True)
 
+    session.submit('Find text "Drawing board"')
+    wait(lambda: not session.worker, 12)
+    assert session.scene.state.marks and not session.notice, session.notice
+    bx, by, bw, bh = session.scene.state.marks[0].box
+    assert .395 < bx < .44 and .07 < by < .12 and .15 < bw < .27 and .02 < bh < .06
+    capture("private-label")
+    approved("click text Drawing board")
+    assert any(row[:2] == ["press", 1] and 420 < row[2] < 650 and 55 < row[3] < 90 for row in records())
+    presses = [row for row in records() if row[0] == "press"]
+    review("click text Drawing board")
+    log.with_suffix(".rename").touch()
+    wait(lambda: ["renamed"] in records())
+    drain(.18)
+    win.widgets["allow"].emit("clicked")
+    wait(lambda: not session.worker)
+    assert "changed" in session.notice and [row for row in records() if row[0] == "press"] == presses
+    session.submit("Clear")
+    print("PASS  OCR located and clicked painted text, then rejected a changed label", flush=True)
+
     # Feed GTK events only to the viewer widget. Check end-to-end delivery
     # at the guest window, including release on loss of viewer focus.
     for kind, signal in [(Gdk.EventType.BUTTON_PRESS, "button-press-event"),

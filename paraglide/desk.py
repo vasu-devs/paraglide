@@ -171,7 +171,10 @@ class DesktopSession:
         sock = self.display.display.socket
         if self.server.poll() is not None or sock.family != socket.AF_UNIX:
             raise Problem("The private display disconnected.")
-        pid, uid, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        try:
+            pid, uid, _ = struct.unpack("3i", sock.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+        except OSError:
+            raise Problem("Can't verify the private display's identity.") from None
         if pid != self.server.pid or uid != os.getuid():
             raise Problem("Refusing input outside the private display.")
 
@@ -330,6 +333,8 @@ class DesktopSession:
                 cmd = Command(**req["command"])
                 action = prepare(cmd, self.width, self.height)
                 key, title = self.identity(action)
+                if req.get("expected") and req["expected"] != [key[1], *key[3:8]]:
+                    raise Problem("The window changed during recognition. Try again.")
                 token = secrets.token_hex(16)
                 self.preview = (worker, token, action, key)
                 if pts := action.get("points"):
@@ -405,13 +410,13 @@ class DesktopSession:
         if self.display:
             with suppress(Exception):
                 self.display.close()
+        # Let apps finish their own shutdown before removing their bus and X server.
         for p in reversed(self.processes):
             if p.poll() is None:
                 with suppress(ProcessLookupError):
                     os.killpg(p.pid, signal.SIGTERM)
-        for p in reversed(self.processes):
             try:
-                p.wait(1)
+                p.wait(.65)
             except subprocess.TimeoutExpired:
                 with suppress(ProcessLookupError):
                     os.killpg(p.pid, signal.SIGKILL)

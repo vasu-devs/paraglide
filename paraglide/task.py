@@ -89,7 +89,11 @@ class Task:
                                          or (cmd.op in {"append", "scroll"} and not cmd.target)):
             from .actions import operate
             return operate(self, cmd, self.source)
-        if cmd.op in {"gesture", "shortcut"}:
+        if cmd.op == "ocr" and self.opts.get("control"):
+            from .recognition import handle_text
+            self.send("working", text="Reading")
+            return handle_text(self, self.observe(), cmd)
+        if cmd.op in {"gesture", "shortcut", "ocr"}:
             raise Problem("This needs a private desktop. Start with “paraglide control -- APP”.")
         if cmd.op == "windows":
             names = [t.label for t, _, _ in self.desktop.windows()]
@@ -207,12 +211,15 @@ class Task:
     def plan(self, goal, snap):
         if not self.planner:
             self.planner = Planner(self.opts.get("model"), self.opts.get("port", 11434),
-                                   self.opts.get("vision", False))
+                                   self.opts.get("vision", False), self.opts.get("control", False))
         completed = []
         seen = set()
         for index in range(MAX_STEPS):
             self.send("working", text=f"Thinking  {index+1}/{MAX_STEPS}")
             cmd = self.planner.step(goal, snap, completed, self.context, self.screen)
+            if cmd.op in {"tap_at", "drag_between"}:
+                from .recognition import handle_model
+                return handle_model(self, snap, cmd)
             if cmd.op == "answer":
                 self.send("say", text=cmd.text)
                 return

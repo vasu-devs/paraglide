@@ -115,6 +115,7 @@ def doctor(config):
     if not importlib.util.find_spec("Xlib"):
         missing.append("python-xlib")
     print(f"{'Private control':<19} {'missing ' + ', '.join(missing) if missing else 'available'}")
+    print(f"{'Text recognition':<19} {'available' if shutil.which('tesseract') and importlib.util.find_spec('PIL') else 'needs Tesseract and Pillow'}")
     if config.check_voice:
         result = subprocess.run([*voice_argv(config), "--load-only"], timeout=90,
                                 env={**os.environ, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"})

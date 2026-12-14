@@ -28,6 +28,8 @@ The images show ParaGlide's own transparent GTK surface. The reply images come f
 
 ### Application checks
 
+- **Private desktop** · A [headless Ubuntu run](https://github.com/vasu-devs/paraglide/actions/runs/49389536011) used a new Xvfb server inside a Sway viewer. The guest's GTK event log confirmed button presses, double clicks, scrolling, a cancelled drag, ordered arrows and manual takeover. The compositor showed the resulting line. AT-SPI read the Unicode field back independently. A real Mousepad process saved an exact Unicode line to a temporary file. The close prompt was cancelled once, then confirmed. All tracked processes exited.
+- **Wayland** · The same run verified a layer-shell surface with the underlying GTK form still focused, changed text colour and size in compositor pixels, and observed the clock's seconds hand move.
 - **GTK and AT-SPI** · A separate process exposed recipient, subject, message, private and duplicate fields. The run verified Unicode appends, numeric zoom, a toggle, all four directional buttons, control labels and field read-back. A changed field and a changed recipient invalidated pending reviews.
 - **WebKit** · An isolated HTML document without network or submission access received field edits and returned the exact local form values. Cancellation left the receipt unchanged. A changed recipient blocked a pending approval. A separate replay delivered the eleven spoken directions to the page's keyboard handler in the expected order.
 - **Meld** · The desktop adapter located the Folder control in a separately installed GTK application and matched its returned rectangle.

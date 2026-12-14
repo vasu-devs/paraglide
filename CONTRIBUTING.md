@@ -21,7 +21,7 @@ Run these in order from the repository root as a normal user. The headless harne
 
 The GTK form and WebKit document have no mail transport. Their Send buttons update a local receipt. The UI test activates native widgets programmatically. The Wayland test uses a headless compositor, reads compositor pixels and checks that the fixture keeps focus. No test needs microphone access or global keyboard or pointer injection.
 
-The private desktop check requires Xvfb, Openbox, python-xlib and Mousepad. It runs under headless Sway with no host display. It verifies actual GTK events in a child X server, the pixels left by a drag, portable Unicode text on disk, review handling and process cleanup. Run it on a disposable test machine. Do not change the peer-identity check or point a test at your desktop.
+The private desktop check requires Xvfb, Openbox, python-xlib, Mousepad, Tesseract with English data and Pillow. It runs under headless Sway with no host display. It verifies actual GTK events in a child X server, the pixels left by a drag, local word recognition, portable Unicode text on disk, review handling and process cleanup. Run it on a disposable test machine. Do not change the peer-identity check or point a test at your desktop.
 
 ## Optional checks
 
