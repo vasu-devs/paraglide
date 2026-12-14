@@ -1,7 +1,8 @@
 """Bounded, cancellable FFmpeg work for local preview, scene cuts and export."""
 from __future__ import annotations
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
+import json
 import os
 from pathlib import Path
 import re
@@ -65,8 +66,9 @@ class Work:
         with self.lock:
             if self.stopped.is_set():
                 raise Cancelled
+            env = options.pop("env", os.environ)
             p = subprocess.Popen(args, start_new_session=True, stderr=subprocess.DEVNULL,
-                                 env={**os.environ, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"},
+                                 env={**env, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"},
                                  **options)
             self.processes.append(p)
         try:
@@ -75,7 +77,8 @@ class Work:
             if p.stdout:
                 p.stdout.close()
             if p.stdin and not p.stdin.closed:
-                p.stdin.close()
+                with suppress(BrokenPipeError):
+                    p.stdin.close()
             if p.poll() is None:
                 p.terminate()
                 try:
@@ -178,6 +181,44 @@ def detect(job, source, edit):
             raise Problem("Couldn't scan this clip for cuts.")
     source.verify()
     job.send("scenes", tuple(scenes))
+
+
+def search(job, source, edit, query, cache):
+    """The disposable CPU worker sees the selected video and no desktop."""
+    from .clip_model import MODEL
+    from .scene_index import MAX_FRAMES, MAX_LENGTH
+    from .session import speech_python
+    source.verify()
+    if edit.length > MAX_LENGTH:
+        raise Problem("Trim to 30 minutes or less before looking for a shot.")
+    if not MODEL.is_dir():
+        raise Problem("Run bin/setup-scene-search to enable offline scene search.")
+    data = dict(path=str(source.path), fingerprint=source.fingerprint, start=edit.start,
+                end=edit.end, query=query, cache=cache)
+    cmd = [speech_python(), "-I", str(Path(__file__).with_name("scene_index.py"))]
+    result = None
+    with job.process(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                     env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"}) as worker:
+        worker.stdin.write(json.dumps(data, separators=(",", ":")).encode()+b"\n")
+        worker.stdin.close()
+        for line in worker.stdout:
+            if job.stopped.is_set():
+                raise Cancelled
+            message = json.loads(line)
+            if message["event"] == "progress":
+                job.send("searching", message["percent"])
+            elif message["event"] == "result":
+                result = message
+            elif message["event"] == "error":
+                raise Problem(message["text"])
+        if worker.wait(timeout=3) or not result:
+            raise Problem("Search stopped. Try a shorter selection.")
+    source.verify()
+    hits = result["matches"]
+    if not (1 <= len(hits) <= 5 and len(hits) <= result["count"] <= MAX_FRAMES
+            and all(edit.start <= t < edit.end for t in hits)):
+        raise Problem("No usable frame in that selection.")
+    job.send("found", hits, result["count"], result["cache"] or cache)
 
 
 def export(job, source, edit, dest):

@@ -1,0 +1,77 @@
+#!/usr/bin/python3 -I
+"""Install a pinned CLIP encoder for local video search, without root."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from paraglide.clip_model import FILES, MODEL, REPO, REVISION, verify
+
+
+def runtime():
+    env = Path(os.environ.get("PARAGLIDE_VOICE_ENV", ROOT/".venv-voice"))
+    python = env/"bin/python"
+    check = ["-I", "-c", "import av, tokenizers, numpy, onnxruntime"]
+    if python.is_file() and subprocess.run([str(python), *check], stderr=subprocess.DEVNULL).returncode == 0:
+        return
+    if not shutil.which("uv"):
+        raise ValueError("This setup needs uv or a working voice environment. See README.md.")
+    if not python.is_file():
+        subprocess.run(["uv", "venv", "--python", "3.12", str(env)], check=True)
+    subprocess.run(["uv", "pip", "install", "--python", str(python), "--only-binary", ":all:",
+                    "numpy>=1.26,<3", "onnxruntime>=1.19,<2", "tokenizers>=0.20,<1",
+                    "av>=14,<20"], check=True)
+    subprocess.run([str(python), *check], check=True)
+
+
+def install(dest):
+    if dest.exists() or dest.is_symlink():
+        if not verify(dest):
+            raise ValueError(f"Leaving the existing, unverified location untouched at {dest}.")
+        print("Verified cached scene model", dest)
+        return
+    dest.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".clip-") as tmp:
+        workspace = Path(tmp)
+        for path, (size, _) in FILES.items():
+            print("Downloading", path, flush=True)
+            url = f"https://huggingface.co/{REPO}/resolve/{REVISION}/{path}"
+            subprocess.run(["curl", "-q", "--proto", "=https", "--proto-redir", "=https",
+                            "--fail", "--silent", "--show-error", "--location", "--retry", "2",
+                            "--connect-timeout", "12", "--max-time", "360", "--max-filesize", str(size),
+                            "--output", str(workspace/Path(path).name), url], check=True)
+        if not verify(workspace):
+            raise ValueError("The model files don't match the expected release. Nothing installed.")
+        workspace.rename(dest)
+    print("Verified all three files and installed", dest)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", type=Path, help="Store the weights in a new folder and link this checkout to it.")
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        parser.error("Run as a regular user.")
+    if MODEL.parent.is_symlink():
+        parser.error("Won't write to a linked runtime directory.")
+    dest = args.directory.expanduser().absolute() if args.directory else MODEL
+    if os.path.lexists(MODEL) and MODEL.resolve() != dest.resolve():
+        parser.error(f"A different location is already configured at {MODEL}.")
+    runtime()
+    install(dest)
+    if not os.path.lexists(MODEL):
+        MODEL.parent.mkdir(mode=0o700, exist_ok=True)
+        MODEL.symlink_to(dest, target_is_directory=True)
+    print("Search is offline. Try Find a scene with a red car.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"Scene search setup stopped: {exc}")

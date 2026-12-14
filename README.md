@@ -110,6 +110,8 @@ Install FFmpeg with H.264 and AAC support. Use `./bin/paraglide video` to choose
 
 Try **Next scene**, **Cut here**, **Keep after**, **Zoom in**, **Saturation 130** and **Export as First cut**. A spoken cut shows its timestamp for review. The editor previews changes in memory. An approved export writes a new MP4 without replacing an existing file. See [the editing guide](docs/commands.md#video-editing).
 
+To search by appearance, run `./bin/setup-scene-search` once. Then try **Find a shot of a man wearing sunglasses on stage**, followed by **Next match**. The first search builds a temporary index. Later searches on the same range reuse it. The local [CLIP encoders](https://huggingface.co/Xenova/clip-vit-base-patch32) compare descriptions with sampled frames. Results are suggestions and can miss short or ambiguous shots.
+
 ## Stop or steer
 
 Give a new command to interrupt a task. While the overlay has focus, **Esc** cancels and a second **Esc** within 650 ms exits. **Ctrl+M** toggles voice. The launcher can control the running session from a terminal or a compositor shortcut.

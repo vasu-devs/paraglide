@@ -130,6 +130,12 @@ def doctor(config):
     print(f"{'Private control':<19} {'missing ' + ', '.join(missing) if missing else 'available'}")
     print(f"{'Text recognition':<19} {'available' if helper('tesseract') and importlib.util.find_spec('PIL') else 'needs Tesseract and Pillow'}")
     print(f"{'Video editing':<19} {'available' if shutil.which('ffmpeg') and shutil.which('ffprobe') else 'needs FFmpeg'}")
+    from .clip_model import verify
+    try:
+        scene_ready = verify()
+    except OSError:
+        scene_ready = False
+    print(f"{'Scene search':<19} {'verified weights' if scene_ready else 'optional · run bin/setup-scene-search'}")
     if config.check_voice:
         result = subprocess.run([*voice_argv(config), "--load-only"], timeout=90,
                                 env={**os.environ, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"})

@@ -269,6 +269,15 @@ def edit_command(original, timeline):
         return "seek", timeline.position + (1 if s.startswith("next") else -1)/timeline.source.fps
     if s in {"next scene", "previous scene", "find cuts", "detect scenes", "find scenes"}:
         return "scenes", s.split()[0]
+    if s in {"next match", "another match", "previous match", "first match", "clear matches"}:
+        return "match", s.split()[0]
+    if m := re.fullmatch(r"(?:find|locate|show me|look for|go to|search for) (?:a |the )?"
+                         r"(?:shot|scene|moment|part|point|spot|frame)(?: in (?:the |this )?(?:video|clip))? "
+                         r"(?:showing|of|with|when|where(?: there's| there is| you see)?) (.+)", s):
+        query = unquote(m[1]).strip()
+        if not 2 <= len(query) <= 180 or not query.isprintable():
+            raise Problem("Describe a shot in 2 to 180 characters.")
+        return "search", query
     if s in {"cut here", "cut there", "cut", "split here", "cut at the playhead"}:
         return "cut", timeline.position
     if s in {"keep before the cut", "keep the first part", "keep before", "keep the beginning"}:

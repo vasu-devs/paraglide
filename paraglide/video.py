@@ -28,6 +28,9 @@ class VideoViewer(Workspace):
         self.expiry = None
         self.scenes = ()
         self.scan_range = None
+        self.scene_index = self.index_range = None
+        self.matches = ()
+        self.match_number = 0
         self.direction = None
         self.progress = None
         host.canvas.add_events(Gdk.EventMask.BUTTON_PRESS_MASK)
@@ -75,6 +78,12 @@ class VideoViewer(Workspace):
         elif event == "progress":
             self.progress = args[0]
             s.status = f"Saving  {self.progress}%"
+        elif event == "searching":
+            s.status = f"Searching  {args[0]}%"
+        elif event == "found":
+            self.matches, _, self.scene_index = args
+            self.index_range = t.source.fingerprint, t.edit.start, t.edit.end
+            self.direction = "match"
         elif event == "saved":
             self.last_file = args[0]
             self.saved_edit = t.edit
@@ -92,7 +101,10 @@ class VideoViewer(Workspace):
                 s.note(args[0], 6)
             elif self.direction:
                 direction, self.direction = self.direction, None
-                self.go_to_scene(direction)
+                if direction == "match":
+                    self.go_to_match("first")
+                else:
+                    self.go_to_scene(direction)
         s.refresh()
         return False
 
@@ -109,6 +121,30 @@ class VideoViewer(Workspace):
             return
         t.seek(at)
         self.preview()
+
+    def clear_matches(self):
+        self.matches = ()
+        self.match_number = 0
+        self.scene_index = self.index_range = None
+
+    def go_to_match(self, direction):
+        t, s = self.timeline, self.session
+        if direction == "clear":
+            self.clear_matches()
+            s.note("Cleared matches and the in-memory index.", 2)
+            return
+        if not self.matches:
+            s.note("Try “Find a scene with a yellow bus” first.", 3)
+            return
+        delta = -1 if direction == "previous" else 1
+        k = 0 if direction == "first" else self.match_number + delta
+        if not 0 <= k < len(self.matches):
+            s.note("No further match in that direction.", 2)
+            return
+        self.match_number = k
+        t.seek(self.matches[k])
+        self.preview()
+        s.note(f"Closest shots  ·  {k+1} of {len(self.matches)}  ·  {timecode(t.position)}", 4)
 
     def submit(self, raw, source):
         s, t = self.session, self.timeline
@@ -210,6 +246,16 @@ class VideoViewer(Workspace):
             return
         if op == "pause":
             return
+        if op == "search":
+            self.matches = ()
+            self.match_number = 0
+            if self.index_range != (t.source.fingerprint, t.edit.start, t.edit.end):
+                self.clear_matches()
+            self.work("Searching", media.search, t.source, t.edit, value, self.scene_index)
+            return
+        if op == "match":
+            self.go_to_match(value)
+            return
         if op == "scenes":
             if self.scan_range == (t.edit.start, t.edit.end):
                 self.go_to_scene(value)
@@ -226,10 +272,15 @@ class VideoViewer(Workspace):
             self.saved_edit = self.timeline.edit
             self.host.window.set_title("ParaGlide · "+self.last_file.name)
             self.scenes, self.scan_range = (), None
+            self.clear_matches()
         elif op == "seek":
             t.seek(value)
         else:
             t.change(op, value)
+            if self.index_range != (t.source.fingerprint, t.edit.start, t.edit.end):
+                self.clear_matches()
+            if self.scan_range != (t.edit.start, t.edit.end):
+                self.scenes, self.scan_range = (), None
             if op == "cut":
                 s.note("Cut marked. Choose “Keep before” or “Keep after”.", 3)
             elif op in {"before", "after", "trim"}:
@@ -257,6 +308,9 @@ class VideoViewer(Workspace):
             return False
         if event.keyval == Gdk.KEY_space:
             self.submit("pause" if self.playing else "play", "text")
+            return True
+        if self.matches and event.keyval in (Gdk.KEY_bracketleft, Gdk.KEY_bracketright):
+            self.submit("Previous match" if event.keyval == Gdk.KEY_bracketleft else "Next match", "text")
             return True
         return False
 
@@ -297,6 +351,8 @@ class VideoViewer(Workspace):
         for at in self.scenes:
             if e.start < at < e.end:
                 p.line(cr, x_at(at), y-4, x_at(at), y+4, "#427F90", 2)
+        for at in self.matches:
+            p.dot(cr, x_at(at), y, 3.5, "#087FBB")
         if e.cut is not None:
             x = x_at(e.cut)
             p.line(cr, x, y-10, x, y+10, p.ROSE, 3)

@@ -101,7 +101,7 @@ Use an existing branch name with “includes”, “depends on”, “contains�
 
 ## Video editing
 
-Start `./bin/paraglide video` for the file picker or `./bin/paraglide --video clip.mp4` for a specific file. Add `--listen` for voice and `--export-dir /path/to/folder` to choose where new files go. The editor runs local FFmpeg and ffprobe. It accepts ordinary files such as MP4, MOV, MKV and WebM, up to 24 hours, 240 fps and 36 megapixels per frame. Use a trusted source. In video mode commands stay in this workspace. The editor doesn't send your file to a model or operate a separate application.
+Start `./bin/paraglide video` for the file picker or `./bin/paraglide --video clip.mp4` for a specific file. Add `--listen` for voice and `--export-dir /path/to/folder` to choose where new files go. The editor runs local FFmpeg and ffprobe. It accepts ordinary files such as MP4, MOV, MKV and WebM, up to 24 hours, 240 fps and 36 megapixels per frame. Use a trusted source. In video mode commands stay in this workspace. Optional scene search runs on the machine. The desktop planner never receives the video.
 
 | Instruction | Effect |
 | --- | --- |
@@ -109,6 +109,8 @@ Start `./bin/paraglide video` for the file picker or `./bin/paraglide --video cl
 | Seek to 01:25 · Jump forward 3 seconds | Move the playhead. You can also click the timeline |
 | Next frame · Previous frame | Step by the video's average frame interval |
 | Find scenes · Next scene · Previous scene | Detect sharp visual cuts in up to 30 minutes of selected video |
+| Find a scene with a red bicycle | Find the closest visual matches in that selection |
+| First match · Next match · Previous match · Clear matches | Step through visual results or discard the in-memory index |
 | Put the playhead at 15 minutes and 50 seconds. Cut there. | Set a single marker in source time |
 | Keep after · Keep before | Retain one side of the current marker |
 | Trim from 00:04.5 to 00:12 | Select a range using the original timestamps |
@@ -121,6 +123,14 @@ Start `./bin/paraglide video` for the file picker or `./bin/paraglide --video cl
 The marker alone doesn't remove footage. Inspect the selected range in the export prompt. A spoken cut, trim, reset or choice of side always needs confirmation. An instruction already being decoded as you confirm a cut can propose a separate choice of side. It can't confirm either operation. Video mode defaults to a longer pause of 1,472 ms between spoken instructions. Confirm the number on screen, especially when speaking a timestamp.
 
 Playback uses `pw-play` or `aplay` and stays muted when started with the microphone on. Pause before enabling the microphone if a video is already playing. The preview uses the first picture and audio streams. Exports use H.264 and AAC, even dimensions and one selected range. The clip is re-encoded. Secondary tracks, subtitles, chapters and project timelines are not carried across. Variable frame rates, phone rotation and colour profiles can affect the output. Keep the original. Closing the viewer discards unsaved edit history.
+
+### Search by description
+
+The optional `./bin/setup-scene-search` command installs [quantised CLIP weights](https://huggingface.co/Xenova/clip-vit-base-patch32/tree/6b7c523703ae26e39be4b03774966f8571c7f523) and a tokenizer, about 149 MiB. It needs curl and either a working voice environment or uv. It reuses the voice environment for ONNX Runtime, NumPy, tokenizers and PyAV. It can also create that environment without downloading Whisper. To store the weights elsewhere, supply `--directory /path/to/new-folder`. Keep that folder in place.
+
+Describe visible objects, colours and surroundings, such as **Find a scene with a yellow bus on a rainy street**. The first search compares a wider crop and a detail crop of each sample. On selections up to three minutes the worker tries twice a second. Longer selections use keyframes. The worker skips near-duplicates and indexes up to 384 samples from at most 30 minutes. It searches the original picture in the selected range, before any zoom or colour changes.
+
+The playhead jumps to the closest candidate. Use **Next match** or the **[** and **]** keys with the instruction field closed. Five candidates at most appear as dots on the timeline. The worker ranks similarity even when the thing you asked for is absent. Short shots, objects at the edges and small details can be missed. Select a shorter range to search more densely. **Clear matches**, a range change or closing the session drops the index. **Esc** cancels a search.
 
 ## Voice and models
 

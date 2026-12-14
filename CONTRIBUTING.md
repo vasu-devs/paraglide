@@ -52,6 +52,12 @@ The fourth runs the live recorder against a private [PipeWire loopback](https://
 
 The formatting check runs separately. It gives Whisper the spelling of the product name, uses a 1,408 ms pause, and replays the original audio against a local editable draft. The test authorises only three specific format proposals. It verifies the actual DOM, rendered typographic styles and unchanged draft text in WebKit.
 
+To test visual search, use the full broadcast timeline and the model from `./bin/setup-scene-search`. No reference frames are saved.
+
+~~~sh
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/scene_search.py /path/to/reference.mp4
+~~~
+
 ## How the project fits together
 
 - `cli.py` and `ui.py` own the single-instance launcher and GTK windows. The overlay's input region covers its actual controls.
