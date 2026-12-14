@@ -12,18 +12,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from paraglide.chooser import application_argv, choose, create, GLib, Gtk
 from paraglide.cli import parse_args
 from paraglide.intent import Problem
-try:
-    import gi
-    gi.require_version("GioUnix", "2.0")
-    from gi.repository import GioUnix as Gio
-except (ValueError, ImportError):
-    from gi.repository import Gio
+from picker import Gio, choose_test_app
 
 folder = Path.home()/"applications"
 folder.mkdir(exist_ok=True)
 launcher = folder/"test-editor.desktop"
 launcher.write_text('[Desktop Entry]\nType=Application\nName=Test Editor\n'
                     'Exec=/usr/bin/true --new-window "Two words" %U\nMimeType=text/plain;\n')
+standalone = folder/"test-standalone.desktop"
+standalone.write_text("[Desktop Entry]\nType=Application\nName=Test Standalone\nExec=/usr/bin/true --empty\n")
 info = Gio.DesktopAppInfo.new_from_filename(str(launcher))
 assert application_argv(info) == ["/usr/bin/true", "--new-window", "Two words"]
 
@@ -42,6 +39,12 @@ assert not app.get_focus_on_map()
 GLib.timeout_add(300, lambda: app.response(Gtk.ResponseType.CANCEL))
 assert not choose(app, parse_args(["control"]))
 print("PASS  Application chooser, direct desktop entries, rejection of wrappers and cancellation", flush=True)
+for target, expected in ((standalone, ["/usr/bin/true", "--empty"]),
+                         (launcher, ["/usr/bin/true", "--new-window", "Two words"])):
+    config = parse_args(["control"])
+    choose_test_app(config, target)
+    assert config.control == expected
+print("PASS  Picker selected both a standalone app and a file-aware editor", flush=True)
 movie = Path.home()/"sample video.mp4"
 movie.write_bytes(b"chooser test only")
 config = parse_args(["video"])

@@ -1,11 +1,16 @@
 """Prove that the distributed launcher forwards commands and closes its own window."""
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 assert os.environ.get("GDK_BACKEND") == "broadway"
-program = str(Path(__file__).resolve().parents[1] / "bin/paraglide")
+assert Path.home().name.startswith("paraglide-test-")
+assert Path(os.environ["XDG_DATA_HOME"]) == Path.home()
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root))
+program = str(root / "bin/paraglide")
 folder = Path.home() / "art"
 p = subprocess.Popen([program, "--export-dir", str(folder), "ask", "Draw a clock"])
 try:
@@ -45,8 +50,16 @@ finally:
         p.terminate()
         p.wait(4)
 
-for action in ("control", "video"):
-    p = subprocess.Popen([program, action])
+from paraglide.chooser import application_argv
+from picker import Gio
+
+subprocess.run([root/"bin/install-desktop", "--vision"], check=True)
+entry = Gio.DesktopAppInfo.new("io.github.vasu_devs.ParaGlide.Control.desktop")
+assert entry and entry.get_name() == "ParaGlide Control"
+control = application_argv(entry)
+assert control == [program, "control", "--local", "--vision"]
+for command in ([program, "control"], [program, "video"], [program, "referee"], control):
+    p = subprocess.Popen(command)
     try:
         for _ in range(60):
             if running():
@@ -62,4 +75,4 @@ for action in ("control", "video"):
         if p.poll() is None:
             p.terminate()
             p.wait(4)
-print("PASS  Application and video menu actions, remote cancellation of each picker")
+print("PASS  Application, video, referee and installed local-vision pickers cancelled before launch")

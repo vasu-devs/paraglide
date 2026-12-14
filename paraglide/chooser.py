@@ -49,7 +49,9 @@ def application_argv(info):
 
 def create(action):
     if action == "control":
-        dialog = Gtk.AppChooserDialog.new_for_content_type(None, Gtk.DialogFlags.MODAL, "text/plain")
+        # There is no file to open. Even with show_all, a content type
+        # silently excludes apps whose launchers don't accept files or URIs.
+        dialog = Gtk.AppChooserDialog(modal=True)
         dialog.set_title("ParaGlide · Control an app")
         dialog.set_heading("Choose a trusted app for the private desktop")
         widget = dialog.get_widget()

@@ -71,7 +71,31 @@ def guest(signal):
     Gtk.main()
 
 
-def run(options, cases, audio=None):
+def menu_config(entry, guest_argv):
+    """Read a real Control shortcut, select only our fixture on the private display."""
+    from paraglide.chooser import application_argv, GLib
+    from paraglide.cli import parse_args
+    from picker import Gio, choose_test_app
+
+    command = application_argv(Gio.DesktopAppInfo.new_from_filename(str(entry)))
+    assert command == [str(ROOT/"bin/paraglide"), "control", "--local", "--vision"]
+    config = parse_args(command[1:])
+    assert not config.listen and not config.hands_free
+    assert Path(os.environ["XDG_DATA_HOME"]) == Path.home()
+    apps = Path.home()/"applications"
+    apps.mkdir(exist_ok=True)
+    target = apps/"paraglide-target-test.desktop"
+    args = " ".join(GLib.shell_quote(a.replace("%", "%%")) for a in guest_argv)
+    target.write_text("[Desktop Entry]\nType=Application\nName=Shapes\n"
+                      f"Exec={args}\nMimeType=text/plain;\n")
+    choose_test_app(config, target)
+    if config.control != guest_argv:
+        raise AssertionError("The picker didn't return our isolated shapes fixture")
+    print("PASS  Installed shortcut and native app picker returned the shapes fixture", config.size, flush=True)
+    return config
+
+
+def run(options, cases, audio=None, entry=None):
     assert os.environ.get("GDK_BACKEND") == "broadway"
     assert not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY")
     assert Path.home().name.startswith("paraglide-test-")
@@ -79,9 +103,10 @@ def run(options, cases, audio=None):
     from paraglide.ui import GLib, Overlay
     signal = Path.home()/"variant"
     signal.write_text("base")
-    argv = ["control", "--size", f"{W}x{H}", "--vision", *options, "--",
-            sys.executable, "-I", str(Path(__file__).resolve()), "--guest", str(signal)]
-    win = Overlay(None, parse_args(argv))
+    guest_argv = [sys.executable, "-I", str(Path(__file__).resolve()), "--guest", str(signal)]
+    config = menu_config(entry, guest_argv) if entry else parse_args(
+        ["control", "--size", f"{W}x{H}", "--vision", *options, "--", *guest_argv])
+    win = Overlay(None, config)
     cpu = "--model-device" in options and "cpu" in options
     limit_at = time.monotonic()+(330 if cpu else 125)
     s = win.session
@@ -156,7 +181,7 @@ def run(options, cases, audio=None):
             elif case == "locate":
                 assert not s.review and not action and s.scene.state.marks, s.notice
                 x, y, w, h = s.scene.state.marks[0].box
-                center = (W*(x+w/2), H*(y+h/2))
+                center = (config.size[0]*(x+w/2), config.size[1]*(y+h/2))
                 assert math.dist(center, GREEN) < 32 and w < .35 and h < .48
             else:
                 assert s.review and "vision model" in s.review and action, s.notice
@@ -203,6 +228,8 @@ if __name__ == "__main__":
             ["tap", "drag", "absent"], Path(audio))
     elif sys.argv[1:2] == ["--local"]:
         run(["--local"], sys.argv[2:] or ["tap"])
+    elif sys.argv[1:2] == ["--from-menu"]:
+        run([], sys.argv[3:] or ["tap"], entry=Path(sys.argv[2]))
     elif sys.argv[1:2] == ["--local-cpu"]:
         run(["--local", "--model-device", "cpu"], sys.argv[2:] or ["tap"])
     else:

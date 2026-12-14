@@ -13,16 +13,27 @@ with tempfile.TemporaryDirectory(prefix="paraglide install ") as tmp:
     env = {"PATH": "/usr/bin:/bin", "HOME": tmp, "XDG_DATA_HOME": str(home/"data"), "LC_ALL": "C.UTF-8"}
     installer = str(checkout/"bin/install-desktop")
     entry = home/"data/applications/io.github.vasu_devs.ParaGlide.desktop"
+    vision = entry.with_name("io.github.vasu_devs.ParaGlide.Control.desktop")
     launch = home/".local/bin/paraglide"
     for _ in range(2):
         subprocess.run([installer], env=env, check=True)
-    assert entry.is_file() and launch.is_symlink()
+    assert entry.is_file() and launch.is_symlink() and not vision.exists()
     assert "[Desktop Action Video]" in entry.read_text() and "[Desktop Action Control]" in entry.read_text()
     assert subprocess.check_output([launch, "--version"], env=env).startswith(b"ParaGlide ")
+    original = entry.read_bytes()
+    for _ in range(2):
+        subprocess.run([installer, "--vision"], env=env, check=True)
+    assert entry.read_bytes() == original
+    assert " control --local --vision\n" in vision.read_text() and "--listen" not in vision.read_text()
     if shutil.which("desktop-file-validate"):
-        subprocess.run(["desktop-file-validate", entry], env=env, check=True)
+        subprocess.run(["desktop-file-validate", entry, vision], env=env, check=True)
     subprocess.run([installer, "--remove"], env=env, check=True)
+    assert not entry.exists() and not launch.is_symlink() and not vision.exists()
+    vision.write_text("another installation")
+    assert subprocess.run([installer, "--vision"], env=env, capture_output=True).returncode
     assert not entry.exists() and not launch.is_symlink()
+    subprocess.run([installer, "--remove"], env=env, check=True)
+    assert vision.read_text() == "another installation"
     launch.write_text("unrelated file")
     result = subprocess.run([installer], env=env, capture_output=True)
     assert result.returncode and launch.read_text() == "unrelated file" and not entry.exists()
