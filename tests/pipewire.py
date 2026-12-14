@@ -1,0 +1,170 @@
+"""Exercise the real recorder and mute path, without access to audio hardware.
+
+Run via tests/replay.py --pipewire. This uses a private mount, device,
+process, network and runtime namespace with only a virtual mono loopback.
+"""
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+PY = "/usr/bin/python3"
+
+
+def isolated(wav, model, venv):
+    if not shutil.which("bwrap"):
+        raise SystemExit("This check needs bubblewrap with user namespaces enabled.")
+    with tempfile.TemporaryDirectory(prefix="paraglide-audio-") as folder:
+        etc = Path(folder)
+        (etc/"fonts").mkdir()
+        (etc/"machine-id").write_text(secrets.token_hex(16)+"\n")
+        (etc/"passwd").write_text("root:x:0:0::/tmp:/bin/false\n"
+                                  f"tester:x:{os.getuid()}:{os.getgid()}::/tmp:/bin/false\n")
+        (etc/"group").write_text(f"tester:x:{os.getgid()}:\n")
+        argv = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--clearenv",
+                "--setenv", "PATH", "/usr/bin:/bin", "--setenv", "LC_ALL", "C.UTF-8",
+                "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--tmpfs", "/run",
+                "--ro-bind", "/usr", "/usr", "--ro-bind", str(etc), "/etc",
+                "--ro-bind", "/etc/fonts", "/etc/fonts", "--symlink", "usr/bin", "/bin",
+                "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
+                "--ro-bind", str(ROOT/"paraglide"), "/app/paraglide",
+                "--ro-bind", str(ROOT/"tests"), "/app/tests",
+                "--ro-bind", str(wav), "/input.wav", "--ro-bind", str(venv), "/voice",
+                "--chdir", "/app"]
+        interpreter = venv/"bin/python"
+        # uv often creates the virtualenv from an interpreter under the home directory.
+        if interpreter.is_symlink() and not interpreter.resolve().is_relative_to("/usr"):
+            base = (interpreter.parent/os.readlink(interpreter)).parent.parent
+            if not (base/"bin").is_dir() or not (base/"lib").is_dir() or base == Path("/"):
+                raise SystemExit("Use a voice environment with a dedicated interpreter prefix.")
+            argv += ["--ro-bind", str(base.resolve()), str(base)]
+        # Model cache snapshots typically contain symlinks to ../../blobs.
+        for name in ("model.bin", "vocabulary.txt", "vocabulary.json", "tokenizer.json",
+                     "preprocessor_config.json", "config.json"):
+            path = Path(model, name)
+            if path.is_file():
+                argv += ["--ro-bind", str(path.resolve()), "/weights/"+name]
+        argv += [PY, "tests/headless.py", PY, "tests/pipewire.py", "--child"]
+        subprocess.run(argv, check=True, timeout=70)
+
+
+LOOPBACK = """
+context.properties = {
+    default.clock.rate = 16000
+    default.clock.quantum = 512
+    module.portal = false
+    module.x11.bell = false
+    module.jackdbus-detect = false
+}
+context.modules = [
+    { name = libpipewire-module-loopback
+      args = {
+        audio.position = [ MONO ]
+        capture.props = { node.name = paraglide.sink media.class = "Audio/Sink" }
+        playback.props = { node.name = paraglide.source media.class = "Audio/Source" }
+      }
+    }
+]
+"""
+
+
+def child():
+    home = Path.home()
+    if not (ROOT == Path("/app") and home.name.startswith("paraglide-test-") and
+            os.getenv("GDK_BACKEND") == "broadway" and str(home) == os.getenv("XDG_RUNTIME_DIR") and
+            not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY") and
+            not any(Path(p).exists() for p in ("/dev/snd", "/dev/input", "/run/user"))):
+        raise SystemExit("Only run inside the isolated device namespace.")
+    from headless import service
+    from replay import actions
+    from paraglide.cli import parse_args
+    from paraglide.ui import GLib, Overlay
+
+    os.environ.update(PIPEWIRE_RUNTIME_DIR=str(home), PIPEWIRE_REMOTE="pipewire-0",
+                      PARAGLIDE_VOICE_ENV="/voice", OMP_NUM_THREADS="2", OPENBLAS_NUM_THREADS="1")
+    config = home/"pipewire/pipewire.conf.d"
+    config.mkdir(parents=True)
+    (config/"90-test.conf").write_text(LOOPBACK)
+
+    def wait(check, timeout=8):
+        end = time.monotonic()+timeout
+        while not check():
+            for _ in range(40):
+                if not GLib.MainContext.default().iteration(False):
+                    break
+            assert time.monotonic() < end, check
+            time.sleep(.012)
+
+    def nodes():
+        graph = subprocess.check_output(["pw-dump"], timeout=4)
+        return [item["info"]["props"] for item in json.loads(graph)
+                if item["type"] == "PipeWire:Interface:Node"]
+
+    def microphones():
+        return [n["node.name"] for n in nodes() if n.get("media.class") == "Audio/Source"]
+
+    def recording():
+        return any(n.get("media.class") == "Stream/Input/Audio" for n in nodes())
+
+    with ExitStack() as stack:
+        pipewire = stack.enter_context(service(["pipewire"], os.environ))
+        wait(lambda: (home/"pipewire-0").is_socket())
+        manager = stack.enter_context(service(["wireplumber", "--profile", "policy"], os.environ))
+        wait(lambda: microphones() == ["paraglide.source"])
+        assert all(n.get("node.name") == "paraglide.sink" for n in nodes()
+                   if n.get("media.class") == "Audio/Sink")
+        assert manager.poll() is None
+        print("PASS  Private PipeWire graph contains only the virtual source and sink", flush=True)
+        window = Overlay(None, parse_args(["listen", "--speech-model", "/weights"]))
+        session = window.session
+        events, stages, levels, errors, heard = [], [], [], [], []
+        handle = session.voice_event
+
+        def observe(worker, event):
+            handle(worker, event)
+            if event["event"] == "level":
+                levels.append(event["amount"])
+            if event["event"] in ("error", "skipped", "exit"):
+                errors.append(event)
+            if event["event"] == "transcript":
+                events.append(event)
+                state = session.scene.state
+                stages.append((state.text, state.ink, state.scale))
+                heard[:] = actions(events)
+                print("Observed", heard, flush=True)
+
+        session.voice_event = observe
+        try:
+            session.enable_voice()
+            wait(lambda: errors or (session.listening and levels), 20)
+            assert not errors and recording(), errors
+            with service(["pw-play", "--target=paraglide.sink", "/input.wav"], os.environ) as player:
+                # The clip starts with commentary. Count observed commands,
+                # not transcripts, and let the final utterance finish decoding.
+                wait(lambda: errors or (player.poll() is not None and len(heard) >= 4), 30)
+                assert not errors and player.poll() == 0, errors
+            assert actions(events) == ["hear", "style", "size", "clear"]
+            assert any(text.startswith("Yes") and ink == "#FFFFFF" for text, ink, _ in stages)
+            assert any(text.startswith("Yes") and ink == "#FF5263" for text, ink, _ in stages)
+            assert any(text.startswith("Yes") and size > 2 for text, _, size in stages)
+            assert not stages[-1][0] and max(levels) > .1
+            print("PASS  pw-play → pw-record → speech detection → Whisper → four GTK actions", flush=True)
+            worker = session.voice.process
+            session.disable_voice(wait=True)
+            wait(lambda: not recording())
+            assert worker.poll() is not None and not session.listening and session.level == 0
+            print("PASS  Mute removed the recording stream and stopped the speech worker", flush=True)
+        finally:
+            session.stop(force=True)
+    assert pipewire.poll() is not None and manager.poll() is not None
+
+
+if __name__ == "__main__" and sys.argv[1:] == ["--child"]:
+    child()

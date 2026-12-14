@@ -42,9 +42,12 @@ To replay the reference, supply a local video you are entitled to use. The tests
 /usr/bin/python3 tests/replay.py /path/to/reference.mp4
 /usr/bin/python3 tests/replay.py /path/to/reference.mp4 --desktop --frames /tmp/paraglide-replay
 /usr/bin/python3 tests/replay.py /path/to/reference.mp4 --web
+/usr/bin/python3 tests/replay.py /path/to/reference.mp4 --pipewire
 ~~~
 
 Keep the original broadcast timeline. The first command after setup tests decoding and command order. The second feeds the same audio at its original speed through the GTK session and a real fixture, then checks two reviewed edits in memory. Use `--sample editing` to isolate the fourth clip. The third checks the page's received arrow events. See [what the measurements mean](docs/evidence.md).
+
+The fourth runs the live recorder against a private [PipeWire loopback](https://docs.pipewire.org/page_module_loopback.html). It needs bubblewrap, unprivileged user namespaces, PipeWire tools and WirePlumber's policy profile. The test mounts selected code and speech files read-only and supplies a fresh device tree, network namespace, home and session bus. It checks the GTK states and confirms that muting removes the capture stream. It cannot access your microphone or speakers.
 
 ## How the project fits together
 

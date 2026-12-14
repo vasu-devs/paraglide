@@ -35,7 +35,7 @@ def transcribe(path, model, pause):
     return [obj for line in output.splitlines() if (obj := json.loads(line))["event"] == "transcript"]
 
 
-def desktop(path, name, model, pause, web=False, frames=None, video=None):
+def desktop(path, name, model, pause, web=False, frames=None, video=None, pipewire=False):
     """Locate the cached snapshot before disconnecting the desktop and HOME."""
     env = pathlib.Path(os.getenv("PARAGLIDE_VOICE_ENV", ROOT / ".venv-voice"))
     if pathlib.Path(model).is_dir():
@@ -45,6 +45,10 @@ def desktop(path, name, model, pause, web=False, frames=None, video=None):
                   "print(download_model(sys.argv[1], local_files_only=True))")
         snapshot = subprocess.check_output([str(env/"bin/python"), "-I", "-c", lookup, model],
                                             text=True, timeout=30).strip()
+    if pipewire:
+        from pipewire import isolated
+        isolated(path, snapshot, env.resolve())
+        return
     if name == "editing":
         subprocess.run([sys.executable, str(ROOT/"tests/headless.py"), sys.executable,
                         str(ROOT/"tests/voice_video.py"), str(video.resolve()), str(path),
@@ -93,8 +97,15 @@ def main():
                         help="Replay at the original speed into a private, offline GTK window.")
     parser.add_argument("--web", action="store_true",
                         help="Send the paced directions to a separate offline WebKit test page.")
+    parser.add_argument("--pipewire", action="store_true",
+                        help="Route the opening clip into a hardware-isolated virtual microphone.")
     parser.add_argument("--frames", type=pathlib.Path, help="Capture GTK overlay frames during desktop replay.")
     args = parser.parse_args()
+    if args.pipewire:
+        if args.web or args.frames or args.pause or args.sample:
+            parser.error("Use --pipewire on its own with a local reference and optional --model.")
+        args.sample = "opening"
+        args.desktop = True
     if args.web:
         args.sample = "directions"
         args.desktop = True
@@ -113,7 +124,7 @@ def main():
                             "-ss", str(start), "-t", str(duration), "-i", str(args.video.resolve()),
                             "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)], check=True)
             if args.desktop or name == "editing":
-                desktop(wav, name, args.model, pause, args.web, args.frames, args.video)
+                desktop(wav, name, args.model, pause, args.web, args.frames, args.video, args.pipewire)
                 continue
             lines = transcribe(wav, args.model, pause)
             result = actions(lines)

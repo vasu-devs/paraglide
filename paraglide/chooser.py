@@ -17,7 +17,9 @@ def application_argv(info):
     """Resolve a selected desktop entry to a direct argv without a shell."""
     if not info or not info.get_commandline():
         raise Problem("Choose an installed desktop application.")
-    if hasattr(info, "get_boolean") and info.get_boolean("Terminal"):
+    # Some GLib versions expose this as an unbound GioUnix function.
+    # Passing the instance explicitly works with both introspection layouts.
+    if hasattr(type(info), "get_boolean") and type(info).get_boolean(info, "Terminal"):
         raise Problem("Choose a graphical application.")
     try:
         _, argv = GLib.shell_parse_argv(info.get_commandline())

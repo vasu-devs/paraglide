@@ -27,7 +27,8 @@ launcher.write_text('[Desktop Entry]\nType=Application\nName=Test Editor\n'
 info = Gio.DesktopAppInfo.new_from_filename(str(launcher))
 assert application_argv(info) == ["/usr/bin/true", "--new-window", "Two words"]
 
-for idx, command in enumerate(("sh -c example", "true --file=%u", "env FOO=bar editor")):
+for idx, command in enumerate(("sh -c example", "true --file=%u", "env FOO=bar editor",
+                               "true\nTerminal=true")):
     path = folder/f"rejected-{idx}.desktop"
     path.write_text(f"[Desktop Entry]\nType=Application\nName=Wrapper\nExec={command}\n")
     try:
