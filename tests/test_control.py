@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 from paraglide.actions import key_names, operate, prepare, prompt
 from paraglide.cli import parse_args
-from paraglide.desk import DesktopSession, subprocess_env, write_authority
+from paraglide.desk import DesktopSession, line_from, subprocess_env, write_authority
 from paraglide.intent import Command, Problem, parse
 from paraglide.scene import Scene
 from paraglide.task import Task
@@ -106,6 +106,22 @@ class Isolation(unittest.TestCase):
             server.server.poll = lambda: 0
             with self.assertRaises(Problem):
                 server.check_server()
+
+    def test_startup_requires_one_complete_receipt(self):
+        with patch("paraglide.desk.select.select", return_value=([20], [], [])):
+            with patch("paraglide.desk.os.read", side_effect=[b"1", b"23\n"]):
+                self.assertEqual(line_from(20, "server"), "123")
+            for chunks in ([b"1", b""], [b"1\n2\n"], [b"x"*4096], [b"\n"]):
+                with patch("paraglide.desk.os.read", side_effect=chunks), self.assertRaises(Problem):
+                    line_from(20, "server")
+        r, w = os.pipe()
+        try:
+            os.write(w, b"1")
+            with self.assertRaisesRegex(Problem, "Timed out"):
+                line_from(r, "server", timeout=.02)
+        finally:
+            os.close(r)
+            os.close(w)
 
     def test_fresh_credentials_and_profile(self):
         with TemporaryDirectory() as folder:

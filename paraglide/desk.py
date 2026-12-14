@@ -41,13 +41,24 @@ def write_authority(path, number=""):
             file.write(part)
 
 
-def line_from(fd, description):
-    if not select.select([fd], [], [], 6)[0]:
-        raise Problem(f"Timed out waiting for {description}.")
-    line = os.read(fd, 4096).strip().decode()
-    if not line:
-        raise Problem(f"{description} couldn't start.")
-    return line
+def line_from(fd, description, timeout=6):
+    """Read a complete startup receipt, with a single deadline across partial writes."""
+    deadline = time.monotonic()+timeout
+    data = bytearray()
+    while len(data) < 4096:
+        remaining = deadline-time.monotonic()
+        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+            raise Problem(f"Timed out waiting for {description}.")
+        part = os.read(fd, 4096-len(data))
+        if not part:
+            raise Problem(f"{description} couldn't start.")
+        data.extend(part)
+        if b"\n" in data:
+            line, _, extra = data.partition(b"\n")
+            if not line or extra:
+                break
+            return line.decode()
+    raise Problem(f"Unexpected startup response from {description}.")
 
 
 def subprocess_env(home, temp, authority):
@@ -108,7 +119,9 @@ class DesktopSession:
                                           "-noreset", "-auth", str(authority)], pass_fds=(w,))
                 os.close(w)
                 w = None
-                number = line_from(r, "the private X server")
+                # Cold hosted runners can take more than six seconds. Never
+                # assume a display number or use the caller's display.
+                number = line_from(r, "the private X server", timeout=20)
             finally:
                 os.close(r)
                 if w is not None:

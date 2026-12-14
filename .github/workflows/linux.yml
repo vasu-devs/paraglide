@@ -11,7 +11,7 @@ permissions:
 jobs:
   native:
     runs-on: ubuntu-24.04
-    timeout-minutes: 8
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +52,7 @@ jobs:
           /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/ui.py "$RUNNER_TEMP/frames"
           /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/choosers.py
           /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/runtime.py
+          /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/slow_display.py
           /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/launch.py
       - name: Check command and safety contracts
         run: /usr/bin/python3 -m unittest discover -s tests -v
