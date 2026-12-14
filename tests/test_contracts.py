@@ -62,6 +62,13 @@ class Words(unittest.TestCase):
 
     def test_interrupt_precedes_action(self):
         self.assertEqual(sequence("click send then stop"), [Command("stop")])
+        for text in ("Cancel the task.", "Please stop.", "Stop, please!", "Cancel this task"):
+            self.assertEqual(spoken(text, "glide"), [Command("stop")])
+        for text in ("Please don't click the yellow circle.", "Do not send this message",
+                     "Wait, don’t continue.", "Click Send then never press Enter"):
+            self.assertEqual(spoken(text), [Command("stop")])
+        self.assertEqual(sequence('Type "Do not click Send"'), [Command("append", "", "Do not click Send")])
+        self.assertFalse(spoken("Please don't click", "glide"))
         self.assertEqual(sequence("click send then some ambiguous clause")[0].op, "ask")
         with self.assertRaises(Problem):
             sequence(" then ".join(["click Send"]*13))

@@ -10,6 +10,7 @@ import argparse
 import json
 import math
 import os
+from pathlib import Path
 import queue
 import re
 import shutil
@@ -178,9 +179,36 @@ def publish(text, onset, elapsed, recorded_until):
         emit("unclear")
 
 
+def cuda_libraries():
+    """Use optional checkout-local CUDA libraries in this worker alone."""
+    from ctypes import CDLL, RTLD_GLOBAL
+    base = Path(__file__).resolve().parents[1]/".paraglide"/"cuda"/"nvidia"
+    if not base.is_dir():
+        return
+    try:
+        for filename in ("cuda_nvrtc/lib/libnvrtc.so.12", "cublas/lib/libcublasLt.so.12",
+                         "cublas/lib/libcublas.so.12"):
+            CDLL(str(base/filename), mode=RTLD_GLOBAL)
+    except OSError:
+        raise ValueError("Couldn't load the local CUDA libraries. Check bin/setup-cuda or use --device cpu.") from None
+
+
+def decode_error(error, device):
+    if device == "cuda":
+        message = str(error).lower()
+        if "cublas" in message or "nvrtc" in message:
+            return "GPU speech needs cuBLAS 12. Run bin/setup-cuda or use --device cpu."
+        if "out of memory" in message:
+            return "Not enough GPU memory for speech. Try base.en or --device cpu."
+        return "GPU speech decoding failed. Check the NVIDIA driver and libraries or use --device cpu."
+    return "Voice decoding failed. Check the speech model and device."
+
+
 def run(args):
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    if args.device == "cuda":
+        cuda_libraries()
     try:
         from faster_whisper import WhisperModel
         import onnxruntime
@@ -191,8 +219,17 @@ def run(args):
     try:
         model = WhisperModel(args.model, device=args.device, compute_type="int8" if args.device == "cpu" else "float16",
                              cpu_threads=args.threads, num_workers=1, local_files_only=True)
-    except Exception:
+    except Exception as exc:
+        if args.device == "cuda" and any(x in str(exc).lower() for x in ("cuda", "gpu", "nvidia", "cublas")):
+            raise ValueError(decode_error(exc, args.device)) from None
         raise ValueError(f"Can't load {args.model} offline. Run bin/setup-voice {args.model}.") from None
+    # Library loading can succeed even if the first encoder call will fail.
+    # Exercise the real generator before reporting success or opening a mic.
+    if args.load_only or args.device == "cuda":
+        try:
+            transcribe(model, [np.zeros(RATE, dtype="float32")], args)
+        except Exception as exc:
+            raise ValueError(decode_error(exc, args.device)) from None
     if args.load_only:
         emit("available")
         return
@@ -201,13 +238,14 @@ def run(args):
     pending = queue.Queue(maxsize=4)
     gate = Gate(args.pause)
     failed = threading.Event()
+    failure = []
 
     def decoder():
         try:
             decode_queue(pending, model, args)
-        except Exception:
+        except Exception as exc:
+            failure.append(decode_error(exc, args.device))
             failed.set()
-            emit("error", text="Voice decoding failed. Check the speech model and device.")
 
     thread = threading.Thread(target=decoder, name="whisper", daemon=True)
     thread.start()
@@ -232,7 +270,7 @@ def run(args):
         onset = start = recorded_until = time.monotonic()
         for i, (frame, probability) in enumerate(probabilities(stream)):
             if failed.is_set():
-                return
+                raise ValueError(failure[0])
             if args.wav and args.realtime:
                 time.sleep(max(0, (i+1)*FRAME/RATE - (time.monotonic()-start)))
             event, samples = gate.feed(frame, probability)
@@ -247,6 +285,8 @@ def run(args):
             if i % 3 == 0 and (not args.wav or args.realtime):
                 emit("level", amount=round(min(1, np.sqrt(np.mean(frame**2)).item()*12), 3))
         enqueue(gate.finish(), onset, recorded_until)
+    if failed.is_set():
+        raise ValueError(failure[0])
     if not args.wav:
         raise ValueError("Microphone stopped. Check the input device and permissions.")
     while not failed.is_set():
@@ -256,6 +296,8 @@ def run(args):
             break
         except queue.Full:
             pass
+    if failed.is_set():
+        raise ValueError(failure[0])
 
 
 def main():

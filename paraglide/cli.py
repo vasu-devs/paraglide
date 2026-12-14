@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import json
 import os
 import shutil
 import signal
@@ -37,18 +38,20 @@ def parser():
                    help="Local model only. Let Ollama choose a device or restrict it to the CPU.")
     p.add_argument("--port", type=int, help="Existing Ollama loopback port (default 11434).")
     p.add_argument("--vision", action="store_true",
-                   help="Include active-window pixels in local model requests. Requires --model.")
+                   help="Include active-window pixels in local model requests. Requires --model or --local.")
     p.add_argument("--speech-model", default=os.getenv("PARAGLIDE_SPEECH_MODEL", "base.en"))
     p.add_argument("--vocabulary", default="", metavar="WORDS",
                    help="Give Whisper spelling hints for names, e.g. 'Aster, Wayland'.")
     p.add_argument("--language", default="en", help="Whisper language code. Use an empty string for auto.")
-    p.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    p.add_argument("--device", choices=("cpu", "cuda"), default="cpu",
+                   help="Speech only. Use CPU (default) or an NVIDIA GPU with CUDA 12 libraries.")
     p.add_argument("--pause", type=int, metavar="MS", help="Silence before a new utterance, 160–2000.")
     p.add_argument("--beam", type=int, default=3, choices=range(1,9), help="Whisper decoding beam size.")
     p.add_argument("--threads", type=int, default=2, choices=range(1,9), help="CPU threads for the speech decoder.")
     p.add_argument("--wake", default="", metavar="PHRASE", help="Only accept voice instructions prefixed by PHRASE.")
     p.add_argument("--hands-free", action="store_true", help="Skip review of low-impact, directly spoken commands.")
-    p.add_argument("--check-voice", action="store_true", help="With doctor, load the configured speech model offline.")
+    p.add_argument("--check-voice", action="store_true",
+                   help="With doctor, decode generated silence offline without opening the microphone.")
     return p
 
 
@@ -124,6 +127,25 @@ def parse_args(argv):
     return args
 
 
+def check_voice(config):
+    from .session import voice_argv
+    try:
+        result = subprocess.run([*voice_argv(config), "--load-only"], timeout=90,
+                                capture_output=True, text=True,
+                                env={**os.environ, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"})
+        event = json.loads(result.stdout)
+    except subprocess.TimeoutExpired:
+        return False, "The speech check took longer than 90 seconds."
+    except (ValueError, OSError):
+        return False, "The voice worker failed to start. Check bin/setup-voice and the selected device."
+    if isinstance(event, dict):
+        if not result.returncode and event.get("event") == "available":
+            return True, "decoded silence offline"
+        if event.get("event") == "error" and event.get("text"):
+            return False, event["text"]
+    return False, "The decoder did not complete the speech check."
+
+
 def doctor(config):
     print(f"ParaGlide {__version__} · {sys.executable}")
     good = True
@@ -149,7 +171,7 @@ def doctor(config):
     print(f"{'Display':<19} {display or 'none in this shell'}")
     print(f"{'Session bus':<19} {'configured' if os.getenv('DBUS_SESSION_BUS_ADDRESS') else 'not set'}")
     print(f"{'Microphone':<19} {shutil.which('pw-record') or shutil.which('arecord') or 'recorder missing'}")
-    from .session import voice_argv, speech_python
+    from .session import speech_python
     print(f"{'Voice Python':<19} {speech_python()}")
     print(f"{'Local planner':<19} {config.model or 'off'}")
     if config.local:
@@ -186,9 +208,9 @@ def doctor(config):
         gestures = False
     print(f"{'Hand gestures':<19} {'verified weights' if gestures else 'optional · run bin/setup-gestures'}")
     if config.check_voice:
-        result = subprocess.run([*voice_argv(config), "--load-only"], timeout=90,
-                                env={**os.environ, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"})
-        good &= not result.returncode
+        decoded, message = check_voice(config)
+        print(f"{'Speech decoder':<19} {config.speech_model} ({config.device}) · {message}")
+        good &= decoded
     return 0 if good else 1
 
 

@@ -174,7 +174,23 @@ Camera mode requires a local V4L2 device. **Use camera** opens a confirmation. E
 
 For dictation with longer pauses, try `./bin/paraglide listen --pause 650`. The English command grammar still expects English even with multilingual transcription. New phrases can cancel unfinished tasks. The recorder bounds speech turns to about 24 seconds and drops old queued audio under sustained overload.
 
+Say **Cancel the task** or **Please stop** to interrupt, even with a wake phrase configured. A direct negative like **Don't click the button** cancels the pending request. Include the wake phrase for these negative instructions. You can always run `paraglide cancel` from a terminal.
+
 You can set `PARAGLIDE_VOICE_ENV` for a custom voice environment, `PARAGLIDE_SPEECH_MODEL` for a cached model and `PARAGLIDE_MODEL` to opt into a default planner. Set launch options on the first invocation.
+
+### GPU speech
+
+Use a compatible NVIDIA driver. First run `./bin/setup-voice base.en`. Then run `./bin/paraglide doctor --check-voice --device cuda`. This loads the cached model and decodes one second of generated silence without requesting microphone access.
+
+If the check reports missing cuBLAS or NVRTC libraries, the optional installer uses uv and pinned, hash-checked NVIDIA CUDA 12 wheels for Linux x86-64 or aarch64. Allow 2.5 GB of free space during installation. It writes to `.paraglide/cuda` or links to a new folder you supply with `--directory`. It leaves your driver and system libraries alone.
+
+~~~sh
+./bin/setup-cuda
+./bin/paraglide doctor --check-voice --device cuda
+./bin/paraglide listen --device cuda
+~~~
+
+Only the speech worker loads these libraries. To combine speech with [local inference](#local-inference) in one private app session, start `./bin/paraglide control --local --vision --listen --device cuda` after setting up both models. They can compete for video memory. Keep speech on `--device cpu` or run the planner on `--model-device cpu` if necessary.
 
 ### Local inference
 

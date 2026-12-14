@@ -46,7 +46,9 @@ For a temporary server and the default local model, install Ollama and use these
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/vision.py --local-cpu tap
 ~~~
 
-To replay the reference, supply a local video you are entitled to use. The tests never fetch the video. The voice environment and cached model must already be available. Install FFmpeg for extraction.
+To exercise the voice and local vision workers together, install espeak-ng and FFmpeg. With both models cached, run `/usr/bin/python3 tests/voice_vision.py`. It generates speech in a temporary directory and streams it into a single Whisper worker. The test speaks click and drag requests, interrupts both proposals, checks a missing target and mutes. Input delivery stays blocked. Add `--device cuda` for GPU transcription.
+
+To replay the reference, supply a local video you are entitled to use. The tests never fetch the video. The voice environment and cached model must already be available. Install FFmpeg for extraction. The replay commands except `--pipewire` accept `--device cuda` after [GPU setup](docs/commands.md#gpu-speech).
 
 ~~~sh
 ./bin/setup-voice base.en

@@ -13,13 +13,13 @@ from paraglide.ui import GLib, Overlay
 
 assert os.environ.get("GDK_BACKEND") == "broadway"
 assert not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY")
-name, wav, model, pause, venv, backend, folder = sys.argv[1:]
+name, wav, model, pause, venv, backend, folder, device = sys.argv[1:]
 os.environ["PARAGLIDE_VOICE_ENV"] = venv
 expected = next(row[3] for row in SAMPLES if row[0] == name)
 assert pathlib.Path(wav).is_file() and pathlib.Path(model).is_dir()
 target = ["--web", "https://draft.example.test/"] if backend == "web" else ["--target", "Draft editor"]
 cfg = parse_args(["--speech-model", model, *target,
-                  "--pause", pause, "--hands-free", "--listen"])
+                  "--pause", pause, "--hands-free", "--listen", "--device", device])
 if backend == "web":
     from web_fixture import offline_window
     window = offline_window(cfg)

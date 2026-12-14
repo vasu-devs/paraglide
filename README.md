@@ -59,6 +59,8 @@ For a shared room, start with `./bin/paraglide listen --wake Glide`. Say “Glid
 
 For names Whisper often mishears, try `./bin/paraglide listen --vocabulary "Aster, Wayland"`. Longer sentences work better with a larger silence gap, for example `--pause 1408`. That trades response speed for fewer split instructions.
 
+**NVIDIA acceleration** is optional. The CPU is the default. To test GPU speech without opening the microphone, run `./bin/paraglide doctor --check-voice --device cuda`. If CUDA 12 libraries are missing, see [GPU speech setup](docs/commands.md#gpu-speech). After the check passes, start with `./bin/paraglide listen --device cuda`.
+
 ## Work in an app
 
 1. Focus an accessible application and ask **Show controls**. To choose a window by name, use **List windows**, then **Use** followed by the window title.

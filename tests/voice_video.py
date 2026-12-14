@@ -14,10 +14,10 @@ from paraglide.film import edit_command
 from paraglide.session import Worker, voice_argv
 from paraglide.ui import GLib, Overlay
 
-source, wav, model, venv, pause = sys.argv[1:]
+source, wav, model, venv, pause, device = sys.argv[1:]
 os.environ["PARAGLIDE_VOICE_ENV"] = venv
 original = identity(pathlib.Path(source))
-cfg = parse_args(["--listen", "--video", source, "--speech-model", model, "--pause", pause])
+cfg = parse_args(["--listen", "--video", source, "--speech-model", model, "--pause", pause, "--device", device])
 window = Overlay(None, cfg)
 s = window.session
 viewer = s.video

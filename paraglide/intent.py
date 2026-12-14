@@ -30,7 +30,9 @@ COLORS = {
     "gray": "#A9BCC0", "teal": "#69DED6", "navy": "#16375C",
 }
 COLOUR = r"(?:#[a-f0-9]{6}|" + "|".join(COLORS) + ")"
-STOP = {"stop", "stop now", "cancel", "wait", "pause", "hold on", "never mind", "nevermind"}
+STOP = {"stop", "stop now", "stop that", "stop the task", "stop this task", "cancel",
+        "cancel that", "cancel the task", "cancel this task", "cancel it", "cancel that step",
+        "wait", "pause", "hold on", "never mind", "nevermind"}
 QUIT = {"end session", "end the session", "quit paraglide", "hang up", "end the call", "exit paraglide"}
 LOCAL = {
     "help", "hear", "clear", "undo", "answer", "style", "size", "clock",
@@ -141,7 +143,11 @@ def parse(original: str) -> Command:
     def match(pattern):
         return re.fullmatch(pattern, s, re.I | re.S)
 
-    if low in STOP:
+    if re.sub(r"[, ]+please$", "", low) in STOP:
+        return Command("stop")
+    # A negative imperative withdraws the current request. Don't pass it
+    # through to a planner that might lose the negation.
+    if match(r"(?:(?:no|wait|hold on)[, ]+)?(?:do not|don['’]t|never)\s+.+"):
         return Command("stop")
     if low in QUIT:
         return Command("quit")
@@ -250,7 +256,8 @@ def parse(original: str) -> Command:
 
 def voice_text(text: str, wake: str = "") -> str:
     value = text.strip()
-    if value.casefold().rstrip("!.?") in STOP | QUIT:
+    interrupt = strip_intro(value).casefold().rstrip(" .!?,")
+    if re.sub(r"[, ]+please$", "", interrupt) in STOP or value.casefold().rstrip("!.?") in QUIT:
         return value
     if wake:
         m = re.match(r"^(?:hey[, ]+)?"+re.escape(wake)+r"(?:\b[, .!?]*)", value, re.I)

@@ -14,10 +14,10 @@ from paraglide.session import Worker, voice_argv
 from paraglide.ui import GLib
 from web_fixture import offline_window
 
-wav, model, venv, pause = sys.argv[1:]
+wav, model, venv, pause, device = sys.argv[1:]
 os.environ["PARAGLIDE_VOICE_ENV"] = venv
 config = parse_args(["--web", "https://draft.example.test/", "--speech-model", model,
-                     "--listen", "--pause", pause, "--vocabulary", "Skydive"])
+                     "--listen", "--pause", pause, "--vocabulary", "Skydive", "--device", device])
 win = offline_window(config)
 s = win.session
 approvals, errors = [], []

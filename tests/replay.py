@@ -26,16 +26,16 @@ SAMPLES = [
 ]
 
 
-def transcribe(path, model, pause):
+def transcribe(path, model, pause, device="cpu"):
     env = pathlib.Path(os.getenv("PARAGLIDE_VOICE_ENV", ROOT / ".venv-voice"))
     argv = [str(env / "bin/python"), "-I", str(ROOT/"paraglide/speech.py"),
-            "--wav", str(path), "--model", model, "--pause", str(pause)]
+            "--wav", str(path), "--model", model, "--pause", str(pause), "--device", device]
     output = subprocess.check_output(argv, text=True, timeout=180,
                                      env={**os.environ, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"})
     return [obj for line in output.splitlines() if (obj := json.loads(line))["event"] == "transcript"]
 
 
-def desktop(path, name, model, pause, web=False, frames=None, video=None, pipewire=False):
+def voice_files(model):
     """Locate the cached snapshot before disconnecting the desktop and HOME."""
     env = pathlib.Path(os.getenv("PARAGLIDE_VOICE_ENV", ROOT / ".venv-voice"))
     if pathlib.Path(model).is_dir():
@@ -45,6 +45,11 @@ def desktop(path, name, model, pause, web=False, frames=None, video=None, pipewi
                   "print(download_model(sys.argv[1], local_files_only=True))")
         snapshot = subprocess.check_output([str(env/"bin/python"), "-I", "-c", lookup, model],
                                             text=True, timeout=30).strip()
+    return snapshot, env.resolve()
+
+
+def desktop(path, name, model, pause, web=False, frames=None, video=None, pipewire=False, device="cpu"):
+    snapshot, env = voice_files(model)
     if pipewire:
         from pipewire import isolated
         isolated(path, snapshot, env.resolve())
@@ -52,17 +57,17 @@ def desktop(path, name, model, pause, web=False, frames=None, video=None, pipewi
     if name == "formatting":
         subprocess.run([sys.executable, str(ROOT/"tests/headless.py"), sys.executable,
                         str(ROOT/"tests/voice_web.py"), str(path), snapshot, str(env.resolve()),
-                        str(pause)], check=True)
+                        str(pause), device], check=True)
         return
     if name == "editing":
         subprocess.run([sys.executable, str(ROOT/"tests/headless.py"), sys.executable,
                         str(ROOT/"tests/voice_video.py"), str(video.resolve()), str(path),
-                        snapshot, str(env.resolve()), str(pause)], check=True)
+                        snapshot, str(env.resolve()), str(pause), device], check=True)
         return
     subprocess.run([sys.executable, str(ROOT/"tests/headless.py"), sys.executable,
                     str(ROOT/"tests/voice_ui.py"), name, str(path), snapshot, str(pause),
                     str(env.resolve()), "web" if web else "gtk",
-                    str(frames.resolve()) if frames else ""], check=True)
+                    str(frames.resolve()) if frames else "", device], check=True)
 
 
 def actions(lines):
@@ -96,6 +101,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=pathlib.Path)
     parser.add_argument("--model", default="base.en")
+    parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--pause", type=int)
     parser.add_argument("--sample", choices=[row[0] for row in SAMPLES]+["editing", "formatting"])
     parser.add_argument("--desktop", action="store_true",
@@ -107,7 +113,7 @@ def main():
     parser.add_argument("--frames", type=pathlib.Path, help="Capture GTK overlay frames during desktop replay.")
     args = parser.parse_args()
     if args.pipewire:
-        if args.web or args.frames or args.pause or args.sample:
+        if args.web or args.frames or args.pause or args.sample or args.device != "cpu":
             parser.error("Use --pipewire on its own with a local reference and optional --model.")
         args.sample = "opening"
         args.desktop = True
@@ -132,9 +138,10 @@ def main():
                             "-ss", str(start), "-t", str(duration), "-i", str(args.video.resolve()),
                             "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)], check=True)
             if args.desktop or name in {"editing", "formatting"}:
-                desktop(wav, name, args.model, pause, args.web, args.frames, args.video, args.pipewire)
+                desktop(wav, name, args.model, pause, args.web, args.frames, args.video,
+                        args.pipewire, args.device)
                 continue
-            lines = transcribe(wav, args.model, pause)
+            lines = transcribe(wav, args.model, pause, args.device)
             result = actions(lines)
             correct &= result == expected
             print(name, "PASS" if result == expected else "MISMATCH", result, flush=True)

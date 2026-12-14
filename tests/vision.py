@@ -71,7 +71,7 @@ def guest(signal):
     Gtk.main()
 
 
-def run(options, cases):
+def run(options, cases, audio=None):
     assert os.environ.get("GDK_BACKEND") == "broadway"
     assert not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY")
     assert Path.home().name.startswith("paraglide-test-")
@@ -82,7 +82,7 @@ def run(options, cases):
     argv = ["control", "--size", f"{W}x{H}", "--vision", *options, "--",
             sys.executable, "-I", str(Path(__file__).resolve()), "--guest", str(signal)]
     win = Overlay(None, parse_args(argv))
-    cpu = "cpu" in options
+    cpu = "--model-device" in options and "cpu" in options
     limit_at = time.monotonic()+(330 if cpu else 125)
     s = win.session
     desk = s.desk
@@ -113,6 +113,9 @@ def run(options, cases):
         desk.check_server()
         t0 = time.monotonic()
         wait(lambda: time.monotonic()-t0 > .5)
+        if audio:
+            from voice_vision import start
+            speak = start(s, wait, audio)
         for case in cases:
             text = {"tap": "Click the yellow circle",
                     "moved": "Click the yellow circle",
@@ -126,7 +129,11 @@ def run(options, cases):
                 changed = time.monotonic()
                 wait(lambda: time.monotonic()-changed > .45)
             start = time.monotonic()
-            s.submit(text)
+            if audio:
+                speak(case)
+                assert s.source == "speech" and s.voice.process.poll() is None
+            else:
+                s.submit(text)
             wait(lambda: s.review or s.worker is None, 315 if cpu else 98)
             action = desk.preview[2] if desk.preview else None
             print(f"{case}  {time.monotonic()-start:.1f} s", s.review or s.notice, action,
@@ -152,10 +159,21 @@ def run(options, cases):
                     error = math.dist(coords[:2], BLUE)
                     print(f"Blue square target error {error:.1f} px", flush=True)
                     assert max(abs(i-j) for i,j in zip(coords[:2], BLUE)) < 42, coords
-                s.respond(False)
+                if audio:
+                    # An actual voice interruption must clear the proposed
+                    # gesture and stop its waiting task without any input.
+                    speak("stop" if case == "tap" else "negative")
+                    assert s.notice == "Stopped.", (s.review, s.notice)
+                else:
+                    s.respond(False)
                 wait(lambda: not s.review and not s.worker)
                 assert not desk.preview
             print("PASS ", case, flush=True)
+        if audio:
+            decoder = s.voice.process
+            s.disable_voice(wait=True)
+            assert decoder.poll() is not None and not s.voice
+            print("PASS  Muted the offline speech stream", flush=True)
     finally:
         s.stop(force=True)
         assert not blocked
@@ -167,6 +185,11 @@ def run(options, cases):
 if __name__ == "__main__":
     if sys.argv[1:2] == ["--guest"]:
         guest(Path(sys.argv[2]))
+    elif sys.argv[1:2] == ["--local-spoken"]:
+        device, snapshot, venv, audio = sys.argv[2:]
+        os.environ["PARAGLIDE_VOICE_ENV"] = venv
+        run(["--local", "--listen", "--device", device, "--speech-model", snapshot],
+            ["tap", "drag", "absent"], Path(audio))
     elif sys.argv[1:2] == ["--local"]:
         run(["--local"], sys.argv[2:] or ["tap"])
     elif sys.argv[1:2] == ["--local-cpu"]:

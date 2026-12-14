@@ -7,7 +7,7 @@ Use ParaGlide only in windows and on sites where you have permission to act. A w
 | Feature | Data and destination |
 | --- | --- |
 | Typed commands | The launcher forwards instructions over your session bus. A disposable worker can read accessible windows, labels, values and positions through AT-SPI. |
-| Voice | PipeWire or ALSA supplies audio to a local speech worker. Audio stays in memory during ordinary operation. The UI receives transcripts and microphone levels. Voice setup downloads packages and model files. |
+| Voice | PipeWire or ALSA supplies audio to a local speech worker. Audio stays in memory during ordinary operation. The UI receives transcripts and microphone levels. Voice setup downloads packages and model files. The optional CUDA installer fetches pinned NVIDIA wheels under their own terms. Only the GPU speech worker loads these local libraries. |
 | Open-ended requests | When enabled, the planner sends the task, bounded UI data, previous steps and up to three recent turns to an Ollama-compatible service on `127.0.0.1`. Simple location matching uses just names, roles and the question. |
 | Vision | With `--vision` and either `--local` or `--model`, a verified active-window image can go to that same service. On Hyprland the rectangular region can show overlapping windows, notifications or the overlay. X11 reads the active window's drawable. |
 | Web window | The optional [ephemeral WebKit context](https://webkitgtk.org/reference/webkit2gtk/stable/ctor.WebContext.new_ephemeral.html) is separate from other browser profiles. Sites still contact their own servers and can load third-party resources. They can observe field edits before submission. |

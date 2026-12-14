@@ -22,6 +22,21 @@ The clock starts with numerals and local time already present. The two refinemen
 
 The tests compare ordered actions, state changes and receipts. Unrecognised comments have no direct action and are excluded from the sequence. The vocabulary and pause threshold were tuned on these excerpts. These results establish regression coverage for these clips only. An earlier two-slot queue dropped directions under load. The decoder now combines short queued directions, limits backlog age and exposes dropped turns to the replay test.
 
+### Speech on the laptop GPU
+
+One paced replay with `base.en` on a laptop RTX 4060 produced the same 20 operations with no dropped utterances and the same two reviewed edits. The first three clips had median decoder times of 62, 35 and 53 ms, respectively. This excludes model startup, speech, silence detection, queueing and UI work.
+
+A separate offline comparison used the same three clips, silence threshold and beam size on that GPU. Each model ran alone. The columns count actions in their original order, with the missing directions identified from the sequence.
+
+| Whisper model | Opening | Directions | Clock | Median decode time for directions |
+| --- | --- | --- | --- | --- |
+| `base.en` | 4/4 | 11/11 | 5/5 | 37 ms |
+| `small.en` | 4/4 | 10/11 | 5/5 | 85 ms |
+| `large-v3-turbo` | 4/4 | 11/11 | 5/5 | 300 ms |
+| `large-v3` | 4/4 | 9/11 | 5/5 | 361 ms |
+
+This small sample favoured `base.en` for short English commands. All four models sometimes misheard instructions in a longer post-production excerpt. A request to change one speaker's audio can't be fulfilled with the global gain control. Check the target, numbers and effects before approving a step.
+
 ### Captured from the running overlay
 
 <img src="images/reply.png" width="640" alt="Initial white reply in the GTK overlay">
@@ -46,6 +61,7 @@ The images show ParaGlide's own transparent GTK surface. The reply images come f
 - **CachyOS helpers and GTK 4** · A private Xvfb and Openbox session used the signed Arch packages installed inside the checkout. With virtual input blocked, it found a painted label, cancelled a click and identified both Meld and GNOME Text Editor. The GTK 4 editor returned eight actionable controls at distinct positions within the verified window. The test file stayed unchanged and all tracked processes exited.
 - **Local inference** · The text-only GTK form test passed with the default `qwen3-vl:2b-instruct` on the temporary server and with `qwen2.5:3b-instruct` on a separately managed loopback service. It identified the recipient by meaning and applied one approved subject edit. The test read the result and checked that the other fields were unchanged.
 - **Image guidance** · A private 800 × 520 GTK window displayed unlabelled, solid-colour shapes. The GPU run with Qwen3-VL proposed a click 3.2 pixels from the circle's centre and a second one 1 pixel away after the circle moved. A drag proposal began 1.4 pixels from the square's centre and ended 3.2 pixels from the circle's centre. The triangle was outlined. The worker declined a missing object and two identical squares. The harness rejected every proposal and blocked input delivery. The separate desktop tests cover the actual input path. These centre errors describe this particular canvas only.
+- **Voice and vision together** · A single GPU speech worker received five synthetic English phrases from eSpeak NG while Qwen3-VL ran locally. The model proposed the click and drag at the same positions as above. Two spoken interruptions removed the previews and stopped the tasks. Requesting an absent purple hexagon produced no gesture. This test blocked all input, muted the speech stream and checked that the model server stopped.
 - **Vision latency** · In one six-request run on a laptop RTX 4060 the first proposal took 6.8 seconds, including loading the model. Later requests took 0.4–1.7 seconds. A separate two-core CPU-only run took 139.7 seconds for the first proposal and landed 4.1 pixels from the circle's centre. A previous 80-second timeout cut this workload off. Vision requests now allow up to five minutes of socket inactivity and remain cancellable.
 - **Drawing and interruption** · A real GTK window rendered the editable clock, checked revisions, updated a diagram from explicit relationships and exported an owner-only SVG. The run interrupted a watch, rejected late results and exercised both review buttons. The input-region assertion and programmatic Esc checks run without physical input.
 - **Packaging** · An isolated home passed install, repeated install, desktop-file validation, a launcher invocation, removal and collision checks. A distinct process forwarded commands over a private D-Bus session and stopped its own instance. Both menu pickers accepted cancellation from a separate invocation and the video picker returned the exact selected path.
@@ -56,7 +72,7 @@ See [the reproduction commands](../CONTRIBUTING.md) and [the current Linux check
 
 | Part of the demonstration | Current boundary |
 | --- | --- |
-| Always-on computer understanding and fast interruption | No continuous desktop video stream or proprietary model. Live microphone quality, room noise, accents, user-specific shortcuts, GPU timing and full end-to-end latency need separate checks. |
+| Always-on computer understanding and fast interruption | No continuous desktop video stream or proprietary model. Live microphone quality, room noise, accents, user-specific shortcuts and full end-to-end latency need separate checks. |
 | [Autonomous game play](https://www.youtube.com/watch?v=suIHOhNhgao&t=500s) | Spoken directions were tested against controls and a WebKit keyboard receiver. Autonomous game strategy and compatibility with a particular game are unverified. |
 | [Email](https://www.youtube.com/watch?v=suIHOhNhgao&t=530s) | Local forms exercised drafting, formatting and review. No Gmail account, external send, automatic contact selection or delivery was used. Real sites may reject the edits. |
 | [Live illustration](https://www.youtube.com/watch?v=suIHOhNhgao&t=614s) | The live map handles explicit relationships in the overlay. Free-form meeting interpretation and native Excalidraw collaboration are outside this release. |

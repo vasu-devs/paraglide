@@ -1,0 +1,82 @@
+#!/usr/bin/python3 -I
+"""Install optional CUDA 12 libraries for the speech worker, without root."""
+import argparse
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+TARGET = ROOT/".paraglide"/"cuda"
+# Official NVIDIA wheels for x86_64 and aarch64. Never install a driver.
+REQUIREMENTS = """\
+nvidia-cublas-cu12==12.9.3.13 \
+--hash=sha256:d7d51055f161b317c7105ddaae90e71eda059026074ffef93cf7cde2886bfe72 \
+--hash=sha256:918a8781956115d34b1db49e0e7b7befba8d101661c4b560ed4d42e0e17bebc3
+nvidia-cuda-nvrtc-cu12==12.9.86 \
+--hash=sha256:210cf05005a447e29214e9ce50851e83fc5f4358df8b453155d5e1918094dcb4 \
+--hash=sha256:096d4de6bda726415dfaf3198d4f5c522b8e70139c97feef5cd2ca6d4cd9cead
+"""
+
+
+def validate(folder):
+    for relative in ("cublas/lib/libcublas.so.12", "cublas/lib/libcublasLt.so.12",
+                     "cuda_nvrtc/lib/libnvrtc.so.12"):
+        if not (folder/"nvidia"/relative).is_file():
+            raise ValueError(f"Missing {relative}. No existing files were replaced.")
+
+
+def install(dest):
+    if os.path.lexists(dest):
+        validate(dest)
+        return
+    if not shutil.which("uv"):
+        raise ValueError("Install uv and run bin/setup-voice first.")
+    if platform.machine() not in ("x86_64", "aarch64"):
+        raise ValueError("This optional setup supports x86_64 and aarch64.")
+    python = Path(os.getenv("PARAGLIDE_VOICE_ENV", ROOT/".venv-voice"))/"bin/python"
+    if not python.is_file():
+        raise ValueError("Run bin/setup-voice first.")
+    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if shutil.disk_usage(dest.parent).free < 2_500_000_000:
+        raise ValueError("Choose a drive with 2.5 GB free using --directory.")
+    with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".cuda-") as tmp:
+        base = Path(tmp)
+        req = base/"requirements.txt"
+        req.write_text(REQUIREMENTS)
+        stage = base/"stage"
+        stage.mkdir(mode=0o700)
+        subprocess.run(["uv", "--no-config", "--no-cache", "pip", "install", "--python", str(python),
+                        "--target", str(stage), "--require-hashes", "--only-binary", ":all:",
+                        "-r", str(req)], env={**os.environ, "TMPDIR": tmp, "UV_CACHE_DIR": tmp+"/cache",
+                        "UV_CONCURRENT_DOWNLOADS":"1", "UV_CONCURRENT_INSTALLS":"1"}, check=True)
+        validate(stage)
+        if os.path.lexists(dest):
+            raise ValueError("The destination changed. No existing files were replaced.")
+        stage.rename(dest)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", type=Path, help="Install in a new folder on another drive.")
+    args = parser.parse_args()
+    if os.geteuid() == 0 or TARGET.parent.is_symlink():
+        parser.error("Run as a regular user in an unlinked checkout runtime directory.")
+    dest = args.directory.expanduser().absolute() if args.directory else TARGET
+    if os.path.lexists(TARGET) and TARGET.resolve() != dest.resolve():
+        parser.error(f"Another directory is already configured at {TARGET}.")
+    install(dest)
+    if not os.path.lexists(TARGET):
+        TARGET.parent.mkdir(mode=0o700, exist_ok=True)
+        TARGET.symlink_to(dest, target_is_directory=True)
+    print("CUDA speech libraries available. Run bin/paraglide doctor --check-voice --device cuda.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"CUDA setup stopped: {exc}")
