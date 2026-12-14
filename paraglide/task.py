@@ -232,11 +232,13 @@ class Task:
                 self.send("say", text=cmd.text)
                 return
             if cmd.op == "region":
-                x, y, w, h = (int(v)/1000 for v in cmd.text.split(","))
+                from .recognition import check_pixels, region_pixels
                 r = snap.bounds
-                box = Rect(round(r.x+x*r.w), round(r.y+y*r.h),
-                           round(w*r.w), round(h*r.h))
-                self.send("marks", marks=[{"kind": "box", "box": box.relative(self.screen)}], text="")
+                client = region_pixels(Rect(*(int(v) for v in cmd.text.split(","))), r)
+                check_pixels(self, snap, self.planner.pixels, [client])
+                box = Rect(r.x+client.x, r.y+client.y, client.w, client.h)
+                self.send("marks", marks=[{"kind": "box", "box": box.relative(self.screen)}],
+                          text="", visual=True)
                 return
             if cmd.op == "wait":
                 if "wait" in seen:

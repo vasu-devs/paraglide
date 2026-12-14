@@ -166,13 +166,25 @@ Camera mode requires a local V4L2 device. **Use camera** opens a confirmation. E
 | `--beam` | `3` | Decoder beam size, from 1 to 8 |
 | `--pause` | `288`, video `1472` | Milliseconds of silence to finish a phrase. Raise it if a sentence splits early |
 | `--model` | off | Enable a trusted loopback Ollama model for indirect requests |
+| `--local` | off | Start a temporary Ollama server for one installed model |
+| `--model-device` | `auto` | For `--local`, use automatic GPU selection or restrict it to `cpu` |
 | `--port` | `11434` | Local Ollama port on IPv4 loopback |
 | `--vision` | off | Include a verified active window image in model requests |
 | `--web` | off | Start one separate WebKit window for an explicit HTTPS site |
 
 For dictation with longer pauses, try `./bin/paraglide listen --pause 650`. The English command grammar still expects English even with multilingual transcription. New phrases can cancel unfinished tasks. The recorder bounds speech turns to about 24 seconds and drops old queued audio under sustained overload.
 
-You can set `PARAGLIDE_VOICE_ENV` for a custom voice environment, `PARAGLIDE_SPEECH_MODEL` for a cached model and `PARAGLIDE_MODEL` to opt into a default planner. Put `--model` on the first launch. ParaGlide neither starts Ollama nor downloads its models. Use a server you control and disable its cloud features before use. See [Ollama's documentation](https://docs.ollama.com/faq) and the [data boundaries](../SECURITY.md).
+You can set `PARAGLIDE_VOICE_ENV` for a custom voice environment, `PARAGLIDE_SPEECH_MODEL` for a cached model and `PARAGLIDE_MODEL` to opt into a default planner. Set launch options on the first invocation.
+
+### Local inference
+
+- **One session.** Install Ollama 0.30 or later and curl. `./bin/setup-model` installs the pinned [Qwen3-VL 2B Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) weights inside the checkout. To install elsewhere, use `./bin/setup-model --directory /path/to/new-folder`. Allow at least 2.5 GB free on the selected drive. Repeating setup verifies the cached files. The app never pulls a model during a session.
+- **Already installed.** Skip the download if the model is in your Ollama store. Use `--local --model name:tag` for an alternate local library model. ParaGlide checks `OLLAMA_MODELS`, the checkout's model directory and `~/.ollama/models`, in that order. Run `./bin/paraglide doctor --local` to check local files without opening a server.
+- **Already running.** Omit `--local` and use `--model name:tag --port 11434` for an existing service you control. This option accepts a loopback server only. Disable cloud features on that server before use. See [Ollama's documentation](https://docs.ollama.com/faq) and the [data boundaries](../SECURITY.md).
+
+Use `--vision` to include an active-window image when a request needs the model. An explicit request to click or drag an unlabelled target in a **private desktop** can produce a single reviewed input. The default vision model returns a bounding box for each requested object. ParaGlide rejects empty or multiple matches, previews the centre points and compares the target areas again at approval. An incorrect single prediction can still pass these checks. Verify the position and decline if unsure.
+
+For precise work, use named controls, recognised text or the grid when possible. With CPU-only inference, vision can take minutes per image. **Esc** or `paraglide cancel` drops the pending action.
 
 ### Dedicated web window
 

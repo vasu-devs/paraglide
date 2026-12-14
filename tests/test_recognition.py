@@ -4,7 +4,7 @@ from unittest.mock import patch
 
 from paraglide.controls import Rect, Snapshot, Target
 from paraglide.intent import Command, Problem, parse
-from paraglide.planner import Planner, allowed_actions, parse_step
+from paraglide.planner import Planner, allowed_actions, checked_box, parse_step, visual_targets
 from paraglide.recognition import image_gesture, match_words
 
 
@@ -62,3 +62,29 @@ class Recognition(unittest.TestCase):
                 fake.step("Where is the toolbar?", self.snap, [], [], self.snap.bounds)
             self.assertEqual(fake.step("Click the submit icon", self.snap, [], [],
                                        self.snap.bounds).op, "tap_at")
+
+    def test_corner_geometry_needs_one_unambiguous_box(self):
+        self.assertEqual(checked_box([{"bbox_2d": [30, 40, 90, 210]}]), Rect(30, 40, 60, 170))
+        for data in ([], [1,2], {}, [{"bbox_2d": [1,2,6,7], "action":"click"}],
+                     [{"bbox_2d": [True,0,4,4]}], [{"bbox_2d": [0,0,1000,1000]}],
+                     [{"bbox_2d": [-1,0,4,5]}], [{"bbox_2d": [700,800,50,20]}],
+                     [{"bbox_2d": [10,10,1200,20]}], [{"bbox_2d": [1,2,3]}]):
+            with self.subTest(data=data), self.assertRaises(Problem):
+                checked_box(data)
+
+    def test_grounding_uses_the_user_action(self):
+        goal = "Drag the handle onto the track"
+        self.assertFalse(visual_targets(goal, allowed_actions(goal, True, False)))
+        self.assertEqual(visual_targets(goal, allowed_actions(goal, True, True)),
+                         ("drag_between", ("the handle", "the track")))
+        fake = Planner("qwen3-vl:2b-instruct", vision=True, private=True)
+        a, b = [{"bbox_2d": [30, 40, 90, 210]}], [{"bbox_2d": [400, 500, 600, 700]}]
+        with patch("paraglide.planner.window_pixels", return_value=object()), \
+                patch("paraglide.planner.encode_image", return_value="test"), \
+                patch.object(fake, "request", side_effect=[a, b, a, a, a]):
+            move = fake.step(goal, self.snap, [], [], self.snap.bounds)
+            self.assertEqual((move.op, move.text), ("drag_between", "60,125,500,600"))
+            point = fake.step("Where is the handle?", self.snap, [], [], self.snap.bounds)
+            self.assertEqual((point.op, point.text), ("region", "30,40,60,170"))
+            with self.assertRaises(Problem):
+                fake.step(goal, self.snap, [], [], self.snap.bounds)

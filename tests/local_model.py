@@ -9,9 +9,11 @@ sys.path.insert(0, str(ROOT))
 from paraglide.desktop import Desktop
 from paraglide.intent import Command, sequence
 from paraglide.task import Task
+from paraglide.local import ModelHost, DEFAULT_MODEL
 
 assert os.environ.get("GDK_BACKEND") == "broadway"
-port = int(sys.argv[1])
+local = sys.argv[1] == "--local"
+host = None
 d = Desktop()
 child = subprocess.Popen([sys.executable, str(ROOT / "tests/window.py")], stdout=subprocess.PIPE)
 events = []
@@ -35,7 +37,11 @@ def approve(message):
 try:
     assert child.stdout.readline().strip() == b"mapped"
     time.sleep(.4)
-    opts = dict(target="Draft editor", screen=[0,0,1024,768], model="qwen2.5:3b-instruct", port=port)
+    if local:
+        host = ModelHost(DEFAULT_MODEL, "cpu" if "--cpu" in sys.argv else "auto")
+        print("Model host", host.process.pid, time.strftime("%FT%T"), host.port, flush=True)
+    opts = dict(target="Draft editor", screen=[0,0,1024,768],
+                model=DEFAULT_MODEL if local else "qwen2.5:3b-instruct", port=host.port if host else int(sys.argv[1]))
     task = Task(d, opts, emit, approve)
     assert task.observe().target.pid == child.pid
     task.run(sequence("Point out where the recipient's email address belongs."))
@@ -51,5 +57,7 @@ try:
     assert task.observe().resolve(Command("read","Status")).value == "Draft"
     print("PASS  Local model, reviewed edit, read-back and stop", flush=True)
 finally:
+    if host:
+        host.close()
     child.terminate()
     child.wait(5)

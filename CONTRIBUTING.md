@@ -36,6 +36,16 @@ The private desktop checks require Xvfb, Openbox, python-xlib, Tesseract with En
 
 Meld is a separate GTK app. The second check requires a trusted local Ollama server with `qwen2.5:3b-instruct` already installed. It approves only one exact edit on a private GTK form. Model results vary across versions and machines.
 
+For a temporary server and the default local model, install Ollama and use these checks. The first measures the text-only form task. The second opens a generated canvas in a private X server. It measures the proposed positions on the actual GTK pixels and rejects every input. Use a machine with enough free memory for the model. An initial CPU-only image request can take several minutes.
+
+~~~sh
+./bin/setup-model
+./bin/paraglide doctor --local
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/local_model.py --local
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/vision.py --local tap moved duplicate drag locate absent
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/vision.py --local-cpu tap
+~~~
+
 To replay the reference, supply a local video you are entitled to use. The tests never fetch the video. The voice environment and cached model must already be available. Install FFmpeg for extraction.
 
 ~~~sh
@@ -73,7 +83,7 @@ For the recorded game, use the full 1280 × 720 recording at its original timest
 - `intent.py` handles direct phrases and quotes. `scene.py` holds undoable state. `paint.py` draws both the live surface and SVG output.
 - `session.py` owns cancellation, reviews, worker lifetime and recent context. `task.py` runs a short-lived worker for app actions.
 - `controls.py` checks capabilities, ambiguity and consent. `desktop.py` talks to Linux accessibility. `web.py` and `page.js` provide an optional window with a fixed set of page actions.
-- `planner.py` is the only model adapter. The output is validated before any step is considered.
+- `planner.py` validates proposed actions. `local.py` owns the optional per-session Ollama service.
 - `actions.py` parses private input. `desk.py` owns the virtual display and `viewer.py` mirrors it in GTK.
 - `film.py` holds the edit history and allowed effects. `media.py` runs cancellable FFmpeg processes and `video.py` owns the timeline viewer and reviews.
 - `referee.py` owns the scoreboard and camera consent. `hand_stream.py` sends frames to the isolated Python environment. `rounds.py` decides when a hold counts.

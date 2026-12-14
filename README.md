@@ -98,7 +98,19 @@ For words painted directly onto an app's surface, try **Find text Drawing board*
 
 This creates a separate X server, clipboard, session bus and app profile. Apps still have your file and network permissions. Only launch software you trust. Save changes before confirming the end of a session. See [how private control works](docs/commands.md#private-desktop).
 
-**Open-ended requests.** Run a trusted local [Ollama](https://ollama.com/) server with a locally installed model that supports structured output. Start ParaGlide with `./bin/paraglide --model qwen2.5:3b-instruct`. Try “Point out where the recipient's email address belongs.” Every model-proposed change needs your approval. Active-window images require a separate `--vision` opt-in and a vision-capable model. Read [what gets shared](SECURITY.md) first.
+### Use a local model
+
+For requests like “Point out where the recipient’s email address belongs”, install [Ollama](https://ollama.com/) and run the optional setup. It checks the download against a pinned manifest and SHA-256 hashes. [Qwen3-VL 2B Instruct](https://ollama.com/library/qwen3-vl:2b-instruct) takes about 1.93 GB. The server starts with ParaGlide and stops when you end the session.
+
+~~~sh
+./bin/setup-model
+./bin/paraglide doctor --local
+./bin/paraglide --local
+~~~
+
+To work with unlabelled objects, end the current session and run `./bin/paraglide control --local --vision`. Choose an app, then try **Click the blue square** or **Drag the blue square onto the yellow circle**. Check the proposed position before approving. You can add `--listen` to speak.
+
+Images are opt-in. Direct actions, voice commands and private control work without the planning model. See [model options](docs/commands.md#local-inference) and [what gets shared](SECURITY.md).
 
 ## Edit a video
 

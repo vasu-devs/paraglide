@@ -78,7 +78,10 @@ def main(argv):
                     start(base + "/at-spi2-registryd")
                     break
             time.sleep(.35)
-            return subprocess.run(argv, env=env, timeout=150).returncode
+            # The optional real CPU vision test may take several minutes
+            # on a two-core machine. Other suites retain their usual bound.
+            cpu_vision = len(argv) > 2 and pathlib.Path(argv[1]).name == "vision.py" and "--local-cpu" in argv
+            return subprocess.run(argv, env=env, timeout=360 if cpu_vision else 150).returncode
 
 
 if __name__ == "__main__":

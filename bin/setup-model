@@ -1,0 +1,95 @@
+#!/usr/bin/python3 -I
+"""Fetch the optional local Qwen3-VL 2B model without starting a server."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from paraglide.local import DEFAULT_MODEL, VISION_STORE, manifest_name
+
+# Published by Ollama. All layer lengths and hashes are in the pinned manifest.
+REGISTRY = "https://registry.ollama.ai/v2/library/qwen3-vl"
+SHA = "afc393e3572c07db0bc84aa460d928a16c75f3fbb9ca9e0dccc4fbd2dafb573e"
+MANIFEST = manifest_name(DEFAULT_MODEL)
+
+
+def fetch(suffix, output, size):
+    print("Downloading", output.name, flush=True)
+    output.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+    subprocess.run(["curl", "-q", "--proto", "=https", "--proto-redir", "=https",
+                    "--location", "--fail", "--silent", "--show-error", "--retry", "2",
+                    "--connect-timeout", "15", "--max-time", "1800", "--max-filesize", str(size),
+                    "--output", str(output), REGISTRY+suffix], check=True)
+
+
+def check(path, digest, size):
+    if path.is_symlink() or not path.is_file() or path.stat().st_size != size:
+        raise ValueError(f"Unexpected file length or type for {path.name}.")
+    hashed = hashlib.sha256()
+    with path.open("rb") as f:
+        for data in iter(lambda: f.read(1024*1024), b""):
+            hashed.update(data)
+    if hashed.hexdigest() != digest:
+        raise ValueError(f"Unexpected SHA-256 for {path.name}. Check for a newer ParaGlide release.")
+
+
+def weights(store, download=False):
+    path = store/MANIFEST
+    if download:
+        fetch("/manifests/2b-instruct", path, 1120)
+    check(path, SHA, 1120)
+    doc = json.loads(path.read_bytes())
+    for layer in [doc["config"], *doc["layers"]]:
+        digest = layer["digest"]
+        if not re.fullmatch("sha256:[0-9a-f]{64}", digest):
+            raise ValueError("Invalid model digest.")
+        blob = store/"blobs"/digest.replace(":", "-")
+        if download:
+            fetch("/blobs/"+digest, blob, layer["size"])
+        check(blob, digest.split(":")[1], layer["size"])
+        print("Verified", layer["mediaType"].split(".")[-1], digest[7:19], flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--directory", type=Path, help="Store the model in a new folder on another drive.")
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        parser.error("Run as a regular user.")
+    if not shutil.which("ollama"):
+        parser.error("Install Ollama first. No running service is required.")
+    if VISION_STORE.parent.is_symlink():
+        parser.error("Won't write to a linked runtime directory.")
+    dest = args.directory.expanduser().absolute() if args.directory else VISION_STORE
+    if os.path.lexists(VISION_STORE) and VISION_STORE.resolve() != dest.resolve():
+        parser.error(f"A different location is already configured at {VISION_STORE}.")
+    if os.path.lexists(dest):
+        weights(dest)
+    else:
+        dest.parent.mkdir(mode=0o700, exist_ok=True, parents=True)
+        if shutil.disk_usage(dest.parent).free < 2_500_000_000:
+            parser.error("Choose a folder with 2.5 GB free using --directory.")
+        with tempfile.TemporaryDirectory(dir=dest.parent, prefix=".model-") as temp:
+            weights(Path(temp), download=True)
+            if os.path.lexists(dest):
+                raise ValueError("The model destination changed during setup.")
+            Path(temp).rename(dest)
+    if not os.path.lexists(VISION_STORE):
+        VISION_STORE.parent.mkdir(mode=0o700, exist_ok=True)
+        VISION_STORE.symlink_to(dest, target_is_directory=True)
+    print("Verified", DEFAULT_MODEL, "for paraglide --local. Images still require --vision.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"Local model setup stopped: {exc}")

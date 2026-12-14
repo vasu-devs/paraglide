@@ -32,7 +32,10 @@ def parser():
     p.add_argument("--export-dir", default=os.path.expanduser("~/Documents/ParaGlide"))
     p.add_argument("--model", default=os.getenv("PARAGLIDE_MODEL", ""),
                    help="Enable a locally installed Ollama model for open-ended requests.")
-    p.add_argument("--port", type=int, default=11434, help="Ollama loopback port.")
+    p.add_argument("--local", action="store_true", help="Run an installed model for this session with cloud disabled.")
+    p.add_argument("--model-device", choices=("auto", "cpu"),
+                   help="Local model only. Let Ollama choose a device or restrict it to the CPU.")
+    p.add_argument("--port", type=int, help="Existing Ollama loopback port (default 11434).")
     p.add_argument("--vision", action="store_true",
                    help="Include active-window pixels in local model requests. Requires --model.")
     p.add_argument("--speech-model", default=os.getenv("PARAGLIDE_SPEECH_MODEL", "base.en"))
@@ -88,12 +91,26 @@ def parse_args(argv):
         p.error("ask requires an instruction")
     if args.action != "ask" and args.instruction:
         p.error("put the instruction after ask")
+    if args.model_device and not args.local:
+        p.error("--model-device applies to --local only")
+    if args.local:
+        if args.port is not None or movie:
+            p.error("use --local for application control without a server port or video mode")
+        from .local import DEFAULT_MODEL, manifest_name, Problem
+        if not args.model:
+            args.model = DEFAULT_MODEL
+        try:
+            manifest_name(args.model)
+        except Problem as exc:
+            p.error(str(exc))
+    if args.port is None:
+        args.port = 11434
     if not 160 <= args.pause <= 2000 or not 1 <= args.port <= 65535:
         p.error("check the pause duration and port")
     if len(args.vocabulary) > 240 or not args.vocabulary.isprintable():
         p.error("use up to 240 printable characters for vocabulary hints")
     if args.vision and not args.model:
-        p.error("--vision requires --model")
+        p.error("--vision requires --model or --local")
     if args.web:
         if args.target or args.vision:
             p.error("--web uses its own page. Omit --vision and --target.")
@@ -135,6 +152,20 @@ def doctor(config):
     from .session import voice_argv, speech_python
     print(f"{'Voice Python':<19} {speech_python()}")
     print(f"{'Local planner':<19} {config.model or 'off'}")
+    if config.local:
+        import tempfile
+        from pathlib import Path
+        from .local import prepare, Problem
+        if not shutil.which("ollama"):
+            print("Local model         missing Ollama executable")
+            good = False
+        try:
+            with tempfile.TemporaryDirectory(prefix="paraglide-check-") as folder:
+                prepare(config.model, Path(folder)/"models")
+            print("Local model files   available")
+        except (OSError, Problem) as exc:
+            print(f"Local model files   {exc}")
+            good = False
     print(f"{'Window capture':<19} {'opted in' if config.vision else 'off'}")
     missing = [x for x in ("Xvfb", "openbox", "dbus-daemon") if not helper(x)]
     if not importlib.util.find_spec("Xlib"):

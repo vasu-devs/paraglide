@@ -79,6 +79,25 @@ def locate(pixels, label):
     return Rect(r.x//scale, r.y//scale, max(1, r.w//scale), max(1, r.h//scale))
 
 
+def check_pixels(task, snap, pixels, boxes):
+    fresh = task.observe()
+    if fresh.target != snap.target or fresh.bounds != snap.bounds or fresh.form_state() != snap.form_state():
+        raise Problem("That app changed. Check the target before trying again.")
+    current = window_pixels(fresh, task.screen)
+    for b in boxes:
+        crop = (b.x, b.y, b.x+b.w, b.y+b.h)
+        if pixels.crop(crop).tobytes() != current.crop(crop).tobytes():
+            raise Problem("The image changed. Check the target before trying again.")
+
+
+def region_pixels(region, bounds):
+    """Round an entire predicted region out to client pixels."""
+    x, y = region.x*bounds.w//1000, region.y*bounds.h//1000
+    right = ((region.x+region.w)*bounds.w+999)//1000
+    bottom = ((region.y+region.h)*bounds.h+999)//1000
+    return Rect(x, y, right-x, bottom-y)
+
+
 def apply_visual(task, snap, pixels, cmd, boxes, description):
     if not task.opts.get("control"):
         raise Problem("Image input requires a private desktop.")
@@ -86,14 +105,7 @@ def apply_visual(task, snap, pixels, cmd, boxes, description):
     expected = [snap.target.pid, snap.target.title, r.x, r.y, r.w, r.h]
 
     def verify():
-        fresh = task.observe()
-        if fresh.target != snap.target or fresh.bounds != r or fresh.form_state() != snap.form_state():
-            raise Problem("That app changed. Check the target before trying again.")
-        current = window_pixels(fresh, task.screen)
-        for b in boxes:
-            crop = (b.x, b.y, b.x+b.w, b.y+b.h)
-            if pixels.crop(crop).tobytes() != current.crop(crop).tobytes():
-                raise Problem("The image changed. Check the target before trying again.")
+        check_pixels(task, snap, pixels, boxes)
 
     verify()
     # Visual targets always need one approval, including in hands-free mode.
@@ -130,4 +142,5 @@ def handle_model(task, snap, cmd):
     if not (task.opts.get("vision") and task.opts.get("control") and task.planner.pixels):
         raise Problem("Image actions require vision on a private desktop.")
     gesture, boxes = image_gesture(cmd, snap.bounds)
+    boxes.extend(region_pixels(r, snap.bounds) for r in task.planner.regions)
     apply_visual(task, snap, task.planner.pixels, gesture, boxes, "Suggested by the local vision model\n")

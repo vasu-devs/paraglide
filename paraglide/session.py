@@ -127,6 +127,8 @@ class Session:
         self.web = None
         self.desk = None
         self.video = None
+        self.model_host = None
+        self._visual_marks = None
         self.closing_desk = False
         self.closed = False
         self.listening = False
@@ -326,6 +328,11 @@ class Session:
             group = [cmd]
             while self.pending and self.pending[0].op not in LOCAL:
                 group.append(self.pending.popleft())
+            if self._visual_marks and self.scene.state.marks is self._visual_marks:
+                self.scene.annotate([], self.scene.state.text)
+            self._visual_marks = None
+            if self.model_host and not self.model_host.running():
+                raise Problem("The local model service stopped. Reopen ParaGlide to start it again.")
             opts = dict(target=self.target, numbers=self.numbers, screen=self.screen, web=bool(self.web),
                         expected_field=self.expected_field,
                         control=bool(self.desk),
@@ -376,6 +383,8 @@ class Session:
             self.scene.say(text)
         elif kind == "marks":
             self.scene.annotate([Mark(**m) for m in event["marks"]], text)
+            if event.get("visual"):
+                self._visual_marks = self.scene.state.marks
         elif kind == "aim":
             self.aim = Mark(**event["mark"])
             if self._aim_timer:

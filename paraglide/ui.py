@@ -81,12 +81,18 @@ class Overlay:
         self.app = app
         self.session = Session(config, self.refresh, self.close)
         self.viewer = None
-        if config.control:
-            from .desk import DesktopSession
-            self.session.desk = DesktopSession(config.control, config.size)
         try:
+            if config.local:
+                from .local import ModelHost
+                self.session.model_host = ModelHost(config.model, config.model_device or "auto")
+                config.port = self.session.model_host.port
+            if config.control:
+                from .desk import DesktopSession
+                self.session.desk = DesktopSession(config.control, config.size)
             self._build(app, config)
         except BaseException:
+            if self.session.model_host:
+                self.session.model_host.close()
             if self.session.desk:
                 self.session.desk.close()
             if hasattr(self, "window"):
@@ -252,6 +258,8 @@ class Overlay:
         return False
 
     def close(self):
+        if self.session.model_host:
+            self.session.model_host.close()
         if self.session.desk:
             self.session.desk.close()
         if self.session.web:

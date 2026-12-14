@@ -9,7 +9,7 @@ Use ParaGlide only in windows and on sites where you have permission to act. A w
 | Typed commands | The launcher forwards instructions over your session bus. A disposable worker can read accessible windows, labels, values and positions through AT-SPI. |
 | Voice | PipeWire or ALSA supplies audio to a local speech worker. Audio stays in memory during ordinary operation. The UI receives transcripts and microphone levels. Voice setup downloads packages and model files. |
 | Open-ended requests | When enabled, the planner sends the task, bounded UI data, previous steps and up to three recent turns to an Ollama-compatible service on `127.0.0.1`. Simple location matching uses just names, roles and the question. |
-| Vision | With `--vision` and `--model`, a verified active-window image can go to that same service. On Hyprland the rectangular region can show overlapping windows, notifications or the overlay. X11 reads the active window's drawable. |
+| Vision | With `--vision` and either `--local` or `--model`, a verified active-window image can go to that same service. On Hyprland the rectangular region can show overlapping windows, notifications or the overlay. X11 reads the active window's drawable. |
 | Web window | The optional [ephemeral WebKit context](https://webkitgtk.org/reference/webkit2gtk/stable/ctor.WebContext.new_ephemeral.html) is separate from other browser profiles. Sites still contact their own servers and can load third-party resources. They can observe field edits before submission. |
 | Private desktop | Xvfb frames go to the viewer in memory. The separate profile is kept on disk, including app settings, documents and any cookies, history or caches the app saves. Typed text goes to the private clipboard. |
 | Visible words | In the private viewer only, explicit text-recognition commands send the active app image through a pipe to local Tesseract. They do not require a model or save screenshots. |
@@ -18,7 +18,9 @@ Use ParaGlide only in windows and on sites where you have permission to act. A w
 | Scene search | Setup downloads pinned model files and verifies their SHA-256 digests. An explicit search reads the selected clip through PyAV. A local ONNX worker compares the query to sampled frames. The viewer retains timestamps and numerical image representations in memory for the selected range. Clear matches or close the clip to discard them. |
 | Exports | An explicit SVG export records the drawing, including text and annotations. It uses a new owner-only file. Backup and sync tools may still copy it. |
 
-Direct commands do not require a model. A loopback address alone doesn't guarantee that a server keeps data local. Use a trusted server with locally installed weights. To disable cloud features on a self-managed Ollama server, start it with `OLLAMA_NO_CLOUD=1 ollama serve`, as described in [Ollama's FAQ](https://docs.ollama.com/faq). Avoid shared or untrusted services, model aliases and remote proxies. ParaGlide won't start a server or pull models at runtime.
+Direct commands do not require a model. With `--local`, ParaGlide starts a separate Ollama process on a free IPv4 loopback port. It sets `OLLAMA_NO_CLOUD=1` and creates a temporary home containing the selected model manifest and links to its data files. A normal exit stops this process and removes its temporary home. Local processes can connect to the unauthenticated port. Use it on a trusted machine. Setup retrieves model files from the official registry and checks their SHA-256 hashes. The runtime checks manifest structure and file sizes.
+
+With `--model` alone, the server is yours to manage. A loopback address alone doesn't guarantee that a server keeps data local. To disable cloud features on a self-managed Ollama server, start it with `OLLAMA_NO_CLOUD=1 ollama serve`, as described in [Ollama's FAQ](https://docs.ollama.com/faq). Avoid shared or untrusted services, model aliases and remote proxies.
 
 ## Control boundaries
 
