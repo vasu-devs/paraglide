@@ -129,6 +129,7 @@ Playback uses `pw-play` or `aplay` and stays muted when started with the microph
 | Option | Default | Effect |
 | --- | --- | --- |
 | `--speech-model` | `base.en` | Use a cached model name or local directory |
+| `--vocabulary` | empty | Provide up to 240 characters of spelling hints, e.g. `--vocabulary "Aster, Wayland"` |
 | `--language` | `en` | Whisper language code. Use `--language ''` for detection with multilingual models |
 | `--device` | `cpu` | Use `cuda` only with a compatible GPU and libraries |
 | `--threads` | `2` | Speech CPU threads, from 1 to 8 |
@@ -145,7 +146,19 @@ You can set `PARAGLIDE_VOICE_ENV` for a custom voice environment, `PARAGLIDE_SPE
 
 ### Dedicated web window
 
-Run `./bin/paraglide --web https://example.org/` to work in a fresh WebKit session. You supply the site. The assistant can't choose another one. Form changes and clicks require review, including in hands-free mode. Native-looking text inputs, textareas and simple plain content-editable fields can work. Complex rich-text editors, cross-origin frames, protected fields and sites that require trusted physical input may reject operations. No other browser profile is connected. End the session to close the temporary window.
+Run `./bin/paraglide --web https://example.org/` to work in a fresh WebKit session. You supply the site. The assistant can't choose another one. Form changes and clicks require review, including in hands-free mode. Basic text inputs, textareas and simple content-editable fields can work. Complex editors, cross-origin frames, protected fields and sites that require trusted physical input may reject operations. No other browser profile is connected. End the session to close the temporary window.
+
+For a labelled rich-text field, use the visible name, or say **the email** for a field called Body, Message or Message body.
+
+| Example | Effect after review |
+| --- | --- |
+| Underline every instance of Orbit in the email | Underline whole-word matches, including different capitalisations |
+| Bold "A+B" in Message · Italicise "new moon" in Body | Emphasise literal text while preserving the rest |
+| Use large Comic Sans in the email | Request a local font with a cursive fallback. Serif, sans serif and monospace also work |
+| Make each paragraph a different font and size | Cycle through four styles for non-empty lines or blocks |
+| Sign it, Jo and Sam | Append a blank line and the names |
+
+Formatting is limited to short editable text with line breaks, paragraphs, spans or basic emphasis. Links, nested editors and complex structures are left alone. A change in the markup can invalidate an approval even if the words stayed the same. A spoken formatting request that overlaps confirmation of a previous format can open a **new** review only for the same field. A page may strip formatting or use fallback fonts. Review the result.
 
 ## Desktop and compositor notes
 

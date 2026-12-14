@@ -5,7 +5,7 @@ from paraglide.ui import Gdk, Gtk, Overlay
 from paraglide.web import WebWindow
 
 HTML = """<!doctype html>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'">
 <title>Mail test</title>
 <input aria-label="To" id="to" type="email">
 <input aria-label="Subject" id="subject">

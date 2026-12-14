@@ -35,7 +35,7 @@ def voice_argv(config):
     return [speech_python(), "-I", str(ROOT / "paraglide/speech.py"),
             "--model", config.speech_model, "--language", config.language,
             "--device", config.device, "--pause", str(config.pause), "--beam", str(config.beam),
-            "--threads", str(config.threads)]
+            "--threads", str(config.threads), "--vocabulary=" + config.vocabulary]
 
 
 class Worker:
@@ -148,6 +148,8 @@ class Session:
         self._aim_timer = None
         self._notice_timer = None
         self._speech_cutoff = 0.
+        self._format_followup = None
+        self.expected_field = ""
         self._escape_timer = None
 
     def caption(self):
@@ -181,6 +183,8 @@ class Session:
 
     def cancel(self, closing=False):
         self.pending.clear()
+        self._format_followup = None
+        self.expected_field = ""
         self.closing_desk = False
         if self.desk:
             self.desk.cancel()
@@ -249,7 +253,7 @@ class Session:
             self.scene.do(Command("map_end"))
         self.cancel()
 
-    def submit(self, text, source="text"):
+    def submit(self, text, source="text", expected_field=""):
         try:
             steps = spoken(text, self.config.wake) if source == "speech" else sequence(text)
             if not steps:
@@ -289,6 +293,7 @@ class Session:
                 self._speech_cutoff = time.monotonic()
             self.editor = False
             self.turn, self.source = text, source
+            self.expected_field = expected_field
             self.pending.extend(steps)
             self.next()
         except (OSError, Problem) as exc:
@@ -322,6 +327,7 @@ class Session:
             while self.pending and self.pending[0].op not in LOCAL:
                 group.append(self.pending.popleft())
             opts = dict(target=self.target, numbers=self.numbers, screen=self.screen, web=bool(self.web),
+                        expected_field=self.expected_field,
                         control=bool(self.desk),
                         model=self.config.model, port=self.config.port, vision=self.config.vision,
                         context=list(self.context), source=self.source,
@@ -383,6 +389,8 @@ class Session:
         elif kind == "working":
             self.status = text
         elif kind == "acted":
+            if self.web and event.get("formatted"):
+                self._format_followup = (self._speech_cutoff, *event["formatted"])
             self.scene.annotate([], "" if self.desk else text)
             if self.desk and text != "Sent input to the private desktop.":
                 self.note(text, 1.8)
@@ -439,6 +447,7 @@ class Session:
         self.refresh()
 
     def disable_voice(self, wait=False):
+        self._format_followup = None
         if self.voice:
             self.voice.close(wait=wait)
             self.voice = None
@@ -461,8 +470,22 @@ class Session:
         elif kind == "transcript":
             self.decoding = False
             at = event.get("recorded_at", time.monotonic())
+            followup, self._format_followup = self._format_followup, None
             if at > self._speech_cutoff or (self.video and self.video.is_cut_followup(event["text"], at)):
                 self.submit(event["text"], source="speech")
+            elif followup and self.web and not self.worker and not self.review:
+                # A sentence can start just before the previous format was
+                # approved. It can request a new review only if speech continued
+                # past that approval, in the same field and document.
+                confirmed, target, path = followup
+                if (0 <= confirmed-at < 3 and confirmed == self._speech_cutoff
+                        and confirmed < event.get("recorded_until", at) and time.monotonic()-at < 12):
+                    try:
+                        cmds = spoken(event["text"], self.config.wake)
+                    except Problem:
+                        cmds = []
+                    if len(cmds) == 1 and cmds[0].op == "format" and cmds[0].target == target:
+                        self.submit(event["text"], source="speech", expected_field=path)
         elif kind in {"error", "exit"}:
             self.disable_voice()
             self.editor = True

@@ -48,7 +48,7 @@ def unquote(s: str) -> str:
 
 def strip_intro(s: str) -> str:
     return re.sub(
-        r"^(?:(?:hey\s+)?para\s*glide\b[,\s]*|(?:okay|ok|please|actually|now|and|"
+        r"^(?:(?:hey\s+)?para\s*glide\b[,\s]*|(?:okay|ok|please|actually|now|and then|and|"
         r"could you|can you|would you|will you|(?:what )?i(?:'d|’d| would) like you to(?: do is)?|"
         r"i want you to|let's|just|also|so|alright|all right)\b[,\s]+)+",
         "", s.strip(), flags=re.I,
@@ -58,6 +58,7 @@ def strip_intro(s: str) -> str:
 def sequence(text: str) -> list[Command]:
     if not text.strip() or len(text) > 4000 or "\x00" in text:
         raise Problem("Give me a task in 1 to 4,000 characters.")
+    text = re.sub(r"^\s*(?:and )?then[ ,]+", "", text, flags=re.I)
     # Spoken two-field drafting. Everything after "write" is literal body
     # text, even if the speaker goes on to mention sending or deleting.
     draft = re.fullmatch(
@@ -94,6 +95,42 @@ def sequence(text: str) -> list[Command]:
         # Do not execute half of a request where we don't know the rest.
         return [Command("ask", text=text)]
     return result
+
+
+def format_command(s: str) -> Command | None:
+    """A fixed set of rich-text operations in a labelled WebKit field."""
+    def field(value):
+        if not value or value.casefold() in ("email", "e-mail", "draft"):
+            return "Body"
+        return unquote(value)
+
+    target = r"(?: (?:in|of) (?:the )?([^\n]+))?"
+    m = re.fullmatch(r'(underline|bold|italici[sz]e) (?:every (?:instance|occurrence) of |all instances of |the word )?'
+                     r'("[^"]+"|“[^”]+”|[^\n]+?)'+target, s, re.I)
+    if m:
+        verb = m[1].casefold()
+        return Command("format", field(m[3]), unquote(m[2]), "italic" if verb.startswith("italic") else verb)
+    # A brief pause often makes the recogniser punctuate a single request
+    # as two questions. Accept only a closed set of style follow-ups.
+    m = re.fullmatch(r"(?:make|give) (?:each|every) paragraph (?:its own|a different|a distinct) "
+                     r"(font(?:[,.?!]? and (?:a different |its own )?size)?|size)"
+                     r"(?: (?:in|of) (?:the )?([^.,!?;\n]+))?"
+                     r"(?:[.!?,] (?:really )?(?:go (?:wild|crazy)|have fun|be creative)(?: with it)?)?", s, re.I)
+    if m:
+        option = m[1].casefold()
+        return Command("format", field(m[2]), arg="fonts-sizes" if " and " in option else option+"s")
+    m = re.fullmatch(r"(?:(?:can|could|shall) we (?:add|try|use) (?:some )?(?:\w+ )?fonts?[?!.] )?"
+                     r"(?:let['’]s )?(?:use|see|add|try) (?:some )?(?:(large|big) )?"
+                     r"(comic sans|monospace|sans serif|sans-serif|serif) in (?:the )?([^.,?!;\n]+)"
+                     r"(?:[,.!?] (?:some )?(large|big) \2)?", s, re.I)
+    if m:
+        family = {"comic sans": "comic",
+                  "monospace": "mono", "sans serif": "sans", "sans-serif": "sans", "serif": "serif"}
+        name = family[m[2].casefold()]
+        if m[1] or m[4]:
+            name = "large-"+name
+        return Command("format", field(m[3]), arg=name)
+    return None
 
 
 def parse(original: str) -> Command:
@@ -163,6 +200,10 @@ def parse(original: str) -> Command:
         return Command("windows")
     if match(r"use (?:the |a |an )?(?:word|phrase|term|font|color|colour|style|tone)\b.*"):
         return Command("ask", text=original.strip())
+    if fmt := format_command(s):
+        return fmt
+    if m := match(r"sign (?:it|the email|the draft)(?: with|,)? ([^\n]{1,120})"):
+        return Command("append", "Body", "\n\n"+unquote(m[1]))
     if m := match(r"(?:use|target|work in|work with|switch to) (.+)"):
         return Command("use", unquote(m[1]))
     if low in {"inspect", "show controls", "list controls", "show targets", "show numbers",

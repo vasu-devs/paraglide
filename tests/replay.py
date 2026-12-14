@@ -49,6 +49,11 @@ def desktop(path, name, model, pause, web=False, frames=None, video=None, pipewi
         from pipewire import isolated
         isolated(path, snapshot, env.resolve())
         return
+    if name == "formatting":
+        subprocess.run([sys.executable, str(ROOT/"tests/headless.py"), sys.executable,
+                        str(ROOT/"tests/voice_web.py"), str(path), snapshot, str(env.resolve()),
+                        str(pause)], check=True)
+        return
     if name == "editing":
         subprocess.run([sys.executable, str(ROOT/"tests/headless.py"), sys.executable,
                         str(ROOT/"tests/voice_video.py"), str(video.resolve()), str(path),
@@ -92,7 +97,7 @@ def main():
     parser.add_argument("video", type=pathlib.Path)
     parser.add_argument("--model", default="base.en")
     parser.add_argument("--pause", type=int)
-    parser.add_argument("--sample", choices=[row[0] for row in SAMPLES]+["editing"])
+    parser.add_argument("--sample", choices=[row[0] for row in SAMPLES]+["editing", "formatting"])
     parser.add_argument("--desktop", action="store_true",
                         help="Replay at the original speed into a private, offline GTK window.")
     parser.add_argument("--web", action="store_true",
@@ -113,17 +118,20 @@ def main():
         parser.error("Supply a local reference video file.")
     correct = True
     with tempfile.TemporaryDirectory() as tmp:
-        for name, start, duration, expected in SAMPLES+[("editing", 1108, 16, ["cut", "after"])]:
+        for name, start, duration, expected in SAMPLES+[("editing", 1108, 16, ["cut", "after"]),
+                                                        ("formatting", 563.4, 24.6, [])]:
             if args.sample and name != args.sample:
                 continue
             if name == "editing" and not (args.desktop or args.sample):
                 continue
-            pause = args.pause or (1472 if name == "editing" else 288)
+            if name == "formatting" and not args.sample:
+                continue  # Uses an explicit vocabulary hint. Measure it separately.
+            pause = args.pause or {"editing": 1472, "formatting": 1408}.get(name, 288)
             wav = pathlib.Path(tmp) / (name + ".wav")
             subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1",
                             "-ss", str(start), "-t", str(duration), "-i", str(args.video.resolve()),
                             "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)], check=True)
-            if args.desktop or name == "editing":
+            if args.desktop or name in {"editing", "formatting"}:
                 desktop(wav, name, args.model, pause, args.web, args.frames, args.video, args.pipewire)
                 continue
             lines = transcribe(wav, args.model, pause)

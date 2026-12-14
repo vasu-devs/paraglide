@@ -124,7 +124,7 @@ class WebWindow:
                 raise Problem("This page is outside the chosen web origin.")
         except Problem as exc:
             return answer({"error": str(exc)})
-        if request.get("op") not in {"observe", "click", "fill", "append", "key", "scroll"}:
+        if request.get("op") not in {"observe", "click", "fill", "append", "format", "key", "scroll"}:
             return answer({"error": "Unsupported web operation."})
         self.busy = True
         cancel = Gio.Cancellable()
@@ -192,7 +192,8 @@ class WebDesktop:
             x, y, w, h = row["box"]
             r = Rect(bounds.x+x, bounds.y+y, w, h) if bounds and w > 0 and h > 0 else None
             snap.controls.append(Control(len(snap.controls)+1, row["key"], row["name"], row["role"],
-                                         tuple(row["ops"]), r, row["value"], row["focused"], row["state"]))
+                                         tuple(row["ops"]), r, row["value"], row["focused"], row["state"],
+                                         revision=row["revision"]))
         for name in ("left", "up", "right", "down"):
             snap.controls.append(Control(len(snap.controls)+1, name, name, "page key", ("key",)))
         snap.controls.append(Control(len(snap.controls)+1, "scroll", "Page", "scroll bar", ("scroll",)))
@@ -205,9 +206,9 @@ class WebDesktop:
     def perform(self, cmd, control):
         args = dict(op=cmd.op, page=self.snapshot.target.path, key=control.path,
                     name=control.name, role=control.role, state=control.state, before=control.value,
-                    text=cmd.text, arg=cmd.arg)
+                    text=cmd.text, arg=cmd.arg, revision=control.revision)
         if cmd.op == "click":
-            args["fields"] = [[item.path, item.value, item.state] for item in self.snapshot.controls
+            args["fields"] = [[item.path, item.value, item.state, item.revision] for item in self.snapshot.controls
                               if item.role in {"entry", "check box"}]
         result = self.query(**args)
         if result.get("ok") is not True:

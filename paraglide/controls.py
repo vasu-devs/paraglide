@@ -49,6 +49,15 @@ FIELD_NAMES = {
     "body": {"message", "message body", "email body"},
     "message": {"body", "message body", "email body"},
 }
+FORMATS = {
+    "underline": "Underline", "bold": "Bold", "italic": "Italicise",
+    "fonts": "Vary the font by paragraph", "sizes": "Vary the size by paragraph",
+    "fonts-sizes": "Vary font and size by paragraph", "comic": "Use Comic Sans",
+    "large-comic": "Use large Comic Sans", "sans": "Use sans serif",
+    "serif": "Use serif", "mono": "Use monospace",
+    "large-sans": "Use large sans serif", "large-serif": "Use large serif",
+    "large-mono": "Use large monospace",
+}
 
 
 @dataclass(frozen=True)
@@ -94,6 +103,7 @@ class Control:
     state: str = ""
     action: str = ""
     ref: object = field(default=None, repr=False, compare=False)
+    revision: str = ""
 
     @property
     def label(self) -> str:
@@ -103,7 +113,7 @@ class Control:
     def fingerprint(self) -> tuple:
         # A new object at the old position, a renamed button, or text edited
         # during a review must invalidate the proposed operation.
-        return self.path, self.name, self.role, self.ops, self.value, self.state, self.action
+        return self.path, self.name, self.role, self.ops, self.value, self.state, self.action, self.revision
 
 
 @dataclass
@@ -134,8 +144,8 @@ class Snapshot:
             choices = [n for n in candidates if n.id == int(m[1])]
         else:
             choices = [n for n in candidates if norm(n.name) == key]
-            if not choices and command.op in {"fill", "append"} and key in FIELD_NAMES:
-                choices = [n for n in candidates if norm(n.name) in FIELD_NAMES[key] and "fill" in n.ops]
+            if not choices and command.op in {"fill", "append", "format"} and key in FIELD_NAMES:
+                choices = [n for n in candidates if norm(n.name) in FIELD_NAMES[key] and command.op in n.ops]
             if not choices and command.op in {"mark", "point", "read", "watch"}:
                 choices = [n for n in candidates if norm(n.value) == key]
                 if not choices and len(key) >= 3:
@@ -173,6 +183,11 @@ def supports(node: Control, op: str) -> bool:
 def validate_action(cmd: Command, control: Control) -> Command:
     if not supports(control, cmd.op):
         raise Problem(f"{control.label} doesn't support that action.")
+    if cmd.op == "format":
+        phrase = cmd.arg in ("underline", "bold", "italic")
+        if (cmd.arg not in FORMATS or (phrase and not cmd.text.strip()) or (not phrase and cmd.text)
+                or len(cmd.text) > 120 or not cmd.text.isprintable()):
+            raise Problem("Choose a supported format and up to 120 visible characters.")
     if cmd.op in {"fill", "append", "set"}:
         if len(cmd.text) > 4000 or any(ord(c) < 32 and c not in "\n\t" for c in cmd.text):
             raise Problem("Use plain text up to 4,000 characters.")
@@ -193,7 +208,7 @@ def needs_review(cmd: Command, control: Control, source: str, hands_free: bool =
         return True
     if cmd.op == "key" and control.role == "page key" and control.name in {"left", "up", "right", "down"}:
         return False
-    if cmd.op in ("key", "open") or not control.name.strip():
+    if cmd.op in ("key", "open", "format") or not control.name.strip():
         return True
     if cmd.op == "click":
         # Only unambiguous low-impact controls can activate without review.
@@ -211,6 +226,9 @@ def needs_review(cmd: Command, control: Control, source: str, hands_free: bool =
 
 
 def review_text(cmd: Command, item: Control, title: str) -> str:
+    if cmd.op == "format":
+        phrase = f" every occurrence of “{cmd.text}”" if cmd.text else ""
+        return f"{FORMATS[cmd.arg]}{phrase} in “{item.label}”?\n{title}"
     if cmd.op in ("fill", "append", "set"):
         verb = "Append to" if cmd.op == "append" else "Set"
         return f"{verb} “{item.label}” in {title}\n{cmd.text}"

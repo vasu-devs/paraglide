@@ -85,6 +85,8 @@ class Task:
         return snapshot
 
     def execute(self, cmd):
+        if cmd.op == "format" and not self.opts.get("web"):
+            raise Problem("Formatting needs a rich-text field in a ParaGlide web window.")
         if self.opts.get("control") and (cmd.op in {"gesture", "shortcut", "key"}
                                          or (cmd.op in {"append", "scroll"} and not cmd.target)):
             from .actions import operate
@@ -156,6 +158,9 @@ class Task:
             if self.opts.get("instruction"):
                 return self.plan(self.opts["instruction"], snap)
             raise
+        if self.opts.get("expected_field") and (
+                cmd.op != "format" or item.path != self.opts["expected_field"]):
+            raise Problem("The draft field changed. Ask for the format again.")
         if cmd.target.casefold().startswith(("#", "number ")):
             if self.numbers.get(str(item.id)) != [item.path, item.name, item.role]:
                 raise Problem("Control numbers changed. Say “show controls” again.")
@@ -204,7 +209,10 @@ class Task:
         if item.rect and item.rect.intersect(self.screen):
             self.send("aim", mark=mark_for(item, self.screen, "box"))
         message = self.desktop.perform(cmd, item)
-        self.send("acted", text=message)
+        if cmd.op == "format" and source == "speech":
+            self.send("acted", text=message, formatted=[cmd.target, item.path])
+        else:
+            self.send("acted", text=message)
         self.numbers = {}
         self.send("numbers", value={})
 

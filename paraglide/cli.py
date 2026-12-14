@@ -34,6 +34,8 @@ def parser():
     p.add_argument("--vision", action="store_true",
                    help="Include active-window pixels in local model requests. Requires --model.")
     p.add_argument("--speech-model", default=os.getenv("PARAGLIDE_SPEECH_MODEL", "base.en"))
+    p.add_argument("--vocabulary", default="", metavar="WORDS",
+                   help="Give Whisper spelling hints for names, e.g. 'Aster, Wayland'.")
     p.add_argument("--language", default="en", help="Whisper language code. Use an empty string for auto.")
     p.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     p.add_argument("--pause", type=int, metavar="MS", help="Silence before a new utterance, 160–2000.")
@@ -76,6 +78,8 @@ def parse_args(argv):
         p.error("put the instruction after ask")
     if not 160 <= args.pause <= 2000 or not 1 <= args.port <= 65535:
         p.error("check the pause duration and port")
+    if len(args.vocabulary) > 240 or not args.vocabulary.isprintable():
+        p.error("use up to 240 printable characters for vocabulary hints")
     if args.vision and not args.model:
         p.error("--vision requires --model")
     if args.web:

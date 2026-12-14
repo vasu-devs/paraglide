@@ -57,6 +57,8 @@ Say **Can you hear me?**, **Write that in red**, **Make it way bigger**, then **
 
 For a shared room, start with `./bin/paraglide listen --wake Glide`. Say “Glide” before each command. Stop and end-session commands still work without it. A wake phrase filters decoded speech. The recorder stays open until you mute or end the session.
 
+For names Whisper often mishears, try `./bin/paraglide listen --vocabulary "Aster, Wayland"`. Longer sentences work better with a larger silence gap, for example `--pause 1408`. That trades response speed for fewer split instructions.
+
 ## Work in an app
 
 1. Focus an accessible application and ask **Show controls**. To choose a window by name, use **List windows**, then **Use** followed by the window title.
@@ -66,6 +68,8 @@ For a shared room, start with `./bin/paraglide listen --wake Glide`. Say “Glid
 ParaGlide uses [AT-SPI](https://gnome.pages.gitlab.gnome.org/at-spi2-core/libatspi/). The application needs to expose accessible labels and actions. Editable fields are read back after a change. Unknown, ambiguous or stale controls can stop a task. There's no global keyboard or mouse injection.
 
 **Web pages.** Install `webkit2gtk-4.1` on Arch or `gir1.2-webkit2-4.1` on Ubuntu. Start a separate session with `./bin/paraglide --web https://example.org/`. Replace the address with a site you trust. It gets its own temporary WebKit profile. Each click or edit requires review. Directions dispatch page-local arrow events on sites that accept them. The page makes normal network requests.
+
+In a simple rich-text draft, try **Underline every instance of Orbit in the email** or **Give every paragraph a different font and size**. The [web guide](docs/commands.md#dedicated-web-window) explains the supported fields and formatting checks.
 
 ### Control an entire app
 

@@ -37,6 +37,15 @@ def run(text, review="", deny=False):
         assert not s.notice, s.notice
 
 
+def page(script):
+    result = []
+    def updated(view, response, *_):
+        result.append(view.evaluate_javascript_finish(response).to_string())
+    s.web.view.evaluate_javascript(script, -1, None, None, None, updated, None)
+    wait_for(lambda: bool(result))
+    return result[0]
+
+
 config = parse_args(["--web", "https://draft.example.test/", "--hands-free"])
 win = offline_window(config)
 s = win.session
@@ -68,13 +77,7 @@ try:
     # A different bridge must not be able to approve a modified draft.
     s.submit("Send it")
     wait_for(lambda: s.review)
-    changed = []
-    def updated(view, result, *_):
-        changed.append(view.evaluate_javascript_finish(result).to_string())
-    s.web.view.evaluate_javascript("document.querySelector('#to').value='other@example.test'",
-                                   -1, None, None, None, updated, None)
-    wait_for(lambda: bool(changed))
-    assert changed == ["other@example.test"]
+    assert page("document.querySelector('#to').value='other@example.test'") == "other@example.test"
     s.respond(True)
     wait_for(lambda: not s.worker)
     assert "form changed" in s.notice, s.notice
@@ -88,5 +91,54 @@ try:
     wait_for(lambda: not s.worker)
     assert "restricted" in s.notice
     print("PASS  Password exclusion and web-only target restriction", flush=True)
+
+    # The page's own script world reads the actual result of rich-text edits.
+    assert page("""
+        const draft = document.createElement("div");
+        draft.id = "message";
+        draft.setAttribute("aria-label", "Message body");
+        draft.contentEditable = "true";
+        draft.style.minHeight = "80px";
+        document.getElementById("message").replaceWith(draft);
+        draft.innerHTML = "Orbit and orbit, no orbiter.<br>A+B above the Earth.";
+        draft.innerText;
+    """) == "Orbit and orbit, no orbiter.\nA+B above the Earth."
+    initial = page("draft.innerHTML")
+    run("Underline Orbit in the email", "Underline", deny=True)
+    assert page("draft.innerHTML") == initial
+    s.submit("And then can you underline every instance of Orbit in the email?", source="speech")
+    wait_for(lambda: s.review or not s.worker)
+    assert "Underline" in s.review and "Orbit" in s.review, (s.review, s.notice)
+    s.respond(True)
+    wait_for(lambda: not s.worker)
+    assert not s.notice, s.notice
+    assert page("Array.from(draft.querySelectorAll('u'), n => n.innerText).join(',')") == "Orbit,orbit"
+    run('Bold "A+B" in Message', "Bold")
+    assert page("draft.querySelector('strong').innerText") == "A+B"
+    run("Sign it, Jo and Sam.", "Jo and Sam")
+    assert page("draft.lastChild.textContent") == "Jo and Sam"
+    run("Make each paragraph its own font", "Vary the font")
+    run("Give each paragraph a different size", "Vary the size")
+    assert page("new Set([...draft.querySelectorAll('span')].map(n => n.style.fontFamily).filter(Boolean)).size") == "3"
+    assert page("new Set([...draft.querySelectorAll('span')].map(n => n.style.fontSize).filter(Boolean)).size") == "3"
+    assert page("draft.querySelectorAll('u').length") == "2"
+    assert page("draft.innerText") == "Orbit and orbit, no orbiter.\nA+B above the Earth.\n\nJo and Sam"
+    print("PASS  WebKit preserved the body through emphasis, signature and three distinct paragraph styles",
+          flush=True)
+    before = page("draft.innerText")
+    s.submit("Send it")
+    wait_for(lambda: s.review or not s.worker)
+    assert "Send" in s.review
+    page("draft.querySelector('u').style.color = 'red'")
+    assert page("draft.innerText") == before
+    s.respond(True)
+    wait_for(lambda: not s.worker)
+    assert "form changed" in s.notice, s.notice
+    page("draft.insertAdjacentHTML('beforeend', '<a href=\"#\">Link</a>')")
+    s.submit("Underline Orbit in Message")
+    wait_for(lambda: s.review or not s.worker)
+    assert not s.review and "Can't format" in s.notice, s.notice
+    assert page("draft.querySelector('a').innerText") == "Link"
+    print("PASS  Formatting-only changes invalidate Send and a complex draft stays untouched", flush=True)
 finally:
     s.stop()

@@ -20,7 +20,7 @@ Direct commands do not require a model. A loopback address alone doesn't guarant
 
 ## Control boundaries
 
-- Voice is opt-in. A wake phrase filters decoded text and does not mute the recorder. Audio from speakers or other people can count as an instruction.
+- Voice is opt-in. A wake phrase filters decoded text and does not mute the recorder. Audio from speakers or other people can count as an instruction. Vocabulary hints can bias a transcript and appear in command lines. Keep them short and non-sensitive.
 - Direct, typed commands can change an app without review. Spoken changes require review unless you opt into `--hands-free` for low-impact commands. Every model-proposed change, web click, web field edit and app launch requires review. A sensitive-label list is a precaution and cannot recognise every language or consequence.
 - Review uses the displayed buttons or focused Ctrl+Enter. An approval applies to one step for at most 45 seconds. The worker checks the target and accessible values again. Changed form inputs can invalidate a button approval. A change invisible to the app's accessibility API can escape detection.
 - Labels, screen text, model responses and web pages are untrusted. The planner is restricted to predefined actions, with up to eight steps. It has no arbitrary command, script, file or URL tool. Typed URL and app-launch requests are handled separately. Never approve a change solely because a page or a model tells you to.

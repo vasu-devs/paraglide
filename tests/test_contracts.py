@@ -245,7 +245,7 @@ class VoiceBoundary(unittest.TestCase):
     def queued(self, text):
         pending = queue.Queue()
         for i in range(3):
-            pending.put(([i], float(i), time.monotonic()))
+            pending.put(([i], float(i), time.monotonic(), float(i)+.5))
         pending.put(None)
         cfg = SimpleNamespace(wav=False, realtime=False)
         with patch("paraglide.speech.transcribe", side_effect=[(s, 100) for s in text]), \
@@ -263,7 +263,7 @@ class VoiceBoundary(unittest.TestCase):
 
     def test_stale_audio_never_decoded(self):
         pending = queue.Queue()
-        pending.put(([1], 0, time.monotonic()-10))
+        pending.put(([1], 0, time.monotonic()-10, 1))
         pending.put(None)
         with patch("paraglide.speech.emit") as emit:
             decode_queue(pending, None, SimpleNamespace(wav=False))

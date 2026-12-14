@@ -115,6 +115,7 @@ def transcribe(model, audio, args):
     segments, _ = model.transcribe(
         samples, beam_size=args.beam, language=args.language or None,
         temperature=0, condition_on_previous_text=False, without_timestamps=True,
+        hotwords=args.vocabulary.strip() or None,
         no_speech_threshold=.55, suppress_blank=True, max_new_tokens=224,
     )
     valid = [s for s in segments if s.avg_logprob > -1.05 and s.no_speech_prob < .62]
@@ -144,7 +145,7 @@ def decode_queue(pending, model, args):
         held = None
         if item is None:
             return
-        frames, onset, queued_at = item
+        frames, onset, queued_at, recorded_until = item
         if live and time.monotonic() - queued_at > MAX_QUEUE_AGE:
             emit("skipped")
             navigating = False
@@ -157,22 +158,22 @@ def decode_queue(pending, model, args):
             else:
                 if held is None:
                     text, elapsed = transcribe(model, frames, args)
-                    publish(text, onset, elapsed)
+                    publish(text, onset, elapsed, recorded_until)
                     return
                 if held[1]-onset < 1.6 and len(held[0])*FRAME_MS <= 1250:
                     text, elapsed = transcribe(model, frames+held[0], args)
                     if directions(text) == 2:
-                        publish(text, onset, elapsed)
+                        publish(text, onset, elapsed, held[3])
                         held = None
                         continue
         text, elapsed = transcribe(model, frames, args)
         navigating = bool(directions(text))
-        publish(text, onset, elapsed)
+        publish(text, onset, elapsed, recorded_until)
 
 
-def publish(text, onset, elapsed):
+def publish(text, onset, elapsed, recorded_until):
     if text:
-        emit("transcript", text=text, recorded_at=onset, elapsed_ms=elapsed)
+        emit("transcript", text=text, recorded_at=onset, recorded_until=recorded_until, elapsed_ms=elapsed)
     else:
         emit("unclear")
 
@@ -211,7 +212,7 @@ def run(args):
     thread = threading.Thread(target=decoder, name="whisper", daemon=True)
     thread.start()
 
-    def enqueue(frames, onset):
+    def enqueue(frames, onset, recorded_until):
         if frames and not failed.is_set():
             if (not args.wav or args.realtime) and pending.full():
                 try:
@@ -221,29 +222,31 @@ def run(args):
                     pass
             while not failed.is_set():
                 try:
-                    pending.put((frames, onset, time.monotonic()), timeout=.2)
+                    pending.put((frames, onset, time.monotonic(), recorded_until), timeout=.2)
                     break
                 except queue.Full:
                     pass
 
     with source(args.wav) as stream:
         emit("listening")
-        onset = start = time.monotonic()
+        onset = start = recorded_until = time.monotonic()
         for i, (frame, probability) in enumerate(probabilities(stream)):
             if failed.is_set():
                 return
             if args.wav and args.realtime:
                 time.sleep(max(0, (i+1)*FRAME/RATE - (time.monotonic()-start)))
             event, samples = gate.feed(frame, probability)
+            if probability >= .35:
+                recorded_until = time.monotonic()
             if event == "start":
                 onset = time.monotonic()
             if event:
                 emit(event)
             if samples:
-                enqueue(samples, onset)
+                enqueue(samples, onset, recorded_until)
             if i % 3 == 0 and (not args.wav or args.realtime):
                 emit("level", amount=round(min(1, np.sqrt(np.mean(frame**2)).item()*12), 3))
-        enqueue(gate.finish(), onset)
+        enqueue(gate.finish(), onset, recorded_until)
     if not args.wav:
         raise ValueError("Microphone stopped. Check the input device and permissions.")
     while not failed.is_set():
@@ -260,6 +263,7 @@ def main():
     parser.add_argument("--model", default="base.en")
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--language", default="en")
+    parser.add_argument("--vocabulary", default="")
     parser.add_argument("--pause", type=int, default=288, choices=range(160, 2001), metavar="MS")
     parser.add_argument("--beam", type=int, default=3, choices=range(1, 9))
     parser.add_argument("--threads", type=int, default=2, choices=range(1, 9))
