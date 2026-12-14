@@ -35,6 +35,7 @@ class State:
     progress: int = 0
     diagram: tuple[tuple[str, int], ...] = ()
     mapping: bool = False
+    grid: bool = False
     checklist: tuple[tuple[str, bool], ...] = ()
 
 
@@ -141,6 +142,8 @@ class Scene:
         op = cmd.op
         if op == "clear":
             self.set(State())
+        elif op == "grid":
+            self.set(replace(s, grid=cmd.text == "show", text=""))
         elif op == "undo":
             if not self.history:
                 raise Problem("There isn't an earlier overlay to restore.")

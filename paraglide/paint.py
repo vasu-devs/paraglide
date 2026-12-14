@@ -314,6 +314,20 @@ def paint_tree(cr, tree, w, h, top):
 
 def paint_scene(cr, state, w, h, top=128, now=None):
     now = now or datetime.datetime.now()
+    if state.grid:
+        cr.save()
+        cr.set_dash([3, 5])
+        for n in range(1, 10):
+            x, y = w*n/10, h*n/10
+            for col, size in ((INK, 2.5), (ICE, 1)):
+                line(cr, x, 0, x, h, col, size)
+                line(cr, 0, y, w, y, col, size)
+        cr.set_dash([])
+        for n in range(1, 10):
+            for x, y in ((w*n/10, h-19), (19, h*n/10)):
+                dot(cr, x, y, 14, INK)
+                write(cr, str(n*10), x, y, 12, PAPER, weight=600)
+        cr.restore()
     if state.clock:
         paint_clock(cr, state, w, h, top, now)
     if state.diagram:

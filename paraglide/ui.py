@@ -76,19 +76,34 @@ class Overlay:
         self.config = config
         self.app = app
         self.session = Session(config, self.refresh, self.close)
+        self.viewer = None
+        if config.control:
+            from .desk import DesktopSession
+            self.session.desk = DesktopSession(config.control, config.size)
+        try:
+            self._build(app, config)
+        except BaseException:
+            if self.session.desk:
+                self.session.desk.close()
+            if hasattr(self, "window"):
+                self.window.destroy()
+            raise
+
+    def _build(self, app, config):
         if config.web:
             from .web import WebWindow
             self.session.web = WebWindow(app, config.web, self.session.stop)
         self.window = Gtk.ApplicationWindow(application=app) if app else Gtk.Window()
         self.window.set_name("pg-window")
-        self.window.set_title("ParaGlide")
-        self.window.set_decorated(False)
+        private = bool(self.session.desk)
+        self.window.set_title("ParaGlide · Private desktop" if private else "ParaGlide")
+        self.window.set_decorated(private)
         self.window.set_resizable(False)
-        self.window.set_skip_taskbar_hint(True)
-        self.window.set_skip_pager_hint(True)
+        self.window.set_skip_taskbar_hint(not private)
+        self.window.set_skip_pager_hint(not private)
         self.window.set_focus_on_map(False)
         self.window.set_app_paintable(True)
-        self.window.set_keep_above(True)
+        self.window.set_keep_above(not private)
         self.window.connect("key-press-event", self.on_key)
         self.window.connect("delete-event", self.on_delete)
         self.window.connect("draw", self.clear)
@@ -108,7 +123,7 @@ class Overlay:
         if visual:
             self.window.set_visual(visual)
         backend = type(display).__name__.lower()
-        if config.compact:
+        if config.compact or private:
             self.compact = True
         elif "wayland" in backend:
             try:
@@ -139,6 +154,9 @@ class Overlay:
         self.window.add(self.fixed)
         self.canvas = Gtk.DrawingArea()
         self.canvas.connect("draw", self.draw)
+        if private:
+            from .viewer import Viewer
+            self.viewer = Viewer(self)
         self.fixed.put(self.canvas, 0, 0)
         self.widgets = {}
         self.entry = Gtk.Entry()
@@ -173,7 +191,7 @@ class Overlay:
             self.session.web.open()
         self.window.show_all()
         self.refresh(force=True)
-        self._timer = GLib.timeout_add(200, self.tick)
+        self._timer = GLib.timeout_add(40 if private else 200, self.tick)
 
     def resize(self):
         geo = self.monitor.get_geometry()
@@ -181,12 +199,17 @@ class Overlay:
         # client connects. Use its default logical screen for off-screen runs.
         w, h = geo.width or 1024, geo.height or 768
         self.session.screen = [geo.x, geo.y, w, h]
-        if self.compact:
+        if self.viewer:
+            d = self.session.desk
+            self.session.screen = [0, 0, d.width, d.height]
+            scale = max(.1, min(1., (w-48)/d.width, (h-92-self.viewer.header)/d.height))
+            w, h = round(d.width*scale), round(d.height*scale)+self.viewer.header
+        elif self.compact:
             w, h = min(560, w), min(510, h)
         self.w, self.h = w, h
         self.canvas.set_size_request(w, h)
         self.window.resize(w, h)
-        if not self.layer:
+        if not self.layer and not self.viewer:
             self.window.move(geo.x+(self.session.screen[2]-w)//2, geo.y)
         self.refresh(force=True)
 
@@ -202,6 +225,8 @@ class Overlay:
         return False
 
     def close(self):
+        if self.session.desk:
+            self.session.desk.close()
         if self.session.web:
             self.session.web.close()
         if self._timer:
@@ -216,6 +241,8 @@ class Overlay:
         return True
 
     def on_key(self, _widget, event):
+        if self.viewer and self.viewer.key(event, True):
+            return True
         if event.keyval == Gdk.KEY_Escape:
             self.session.escape()
             return True
@@ -252,6 +279,8 @@ class Overlay:
         s = self.session
         if s.closed:
             return False
+        if self.viewer:
+            return self.viewer.tick()
         second = int(time.time())
         if s.scene.state.clock and self._tick_second != second:
             self.canvas.queue_draw()
@@ -269,6 +298,11 @@ class Overlay:
             self.review_text = p.layout(cr, "This change is too long to review here. Split it into smaller steps.",
                                         16, width=self.review_width-44, lines=3, center=False)
             self.review_height = self.review_text.get_pixel_size()[1]+96
+        self.review_y = 128
+        if self.viewer:
+            self.review_y = self.viewer.header + 14
+            if self.session.aim and self.session.aim.box[1] < .5:
+                self.review_y = max(self.review_y, self.h-self.review_height-16)
 
     def refresh(self, force=False):
         s = self.session
@@ -287,13 +321,15 @@ class Overlay:
         self.review_blocked = False
         self.bar = min(self.w-28, 454)
         left = x - self.bar//2
+        if self.viewer:
+            self.zones = self.viewer.layout(x)
         if s.review:
             self.measure_review()
-            bottom = 128 + self.review_height - 54
+            bottom = self.review_y + self.review_height - 54
             self.zones["deny"] = (x-123 if not self.review_blocked else x-54, bottom, 108, 38)
             if not self.review_blocked:
                 self.zones["allow"] = (x-5, bottom, 128, 38)
-        elif s.editor:
+        elif s.editor and not self.viewer:
             self.zones["mic"] = (left+9, 131, 40, 40)
             self.zones["entry"] = (left+56, 130, self.bar-116, 42)
             self.zones["submit"] = (left+self.bar-49, 131, 40, 40)
@@ -310,7 +346,7 @@ class Overlay:
         self.region = region
         if self.window.get_realized() and not self.compact:
             self.window.input_shape_combine_region(region)
-        keyboard = s.keyboard
+        keyboard = s.keyboard or bool(self.viewer)
         if self._keyboard != keyboard:
             self._keyboard = keyboard
             self.window.set_accept_focus(keyboard)
@@ -324,6 +360,8 @@ class Overlay:
         top = 201 if s.editor else 133
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        if self.viewer:
+            return self.viewer.draw(cr)
         if not s.review and not s.notice:
             p.paint_scene(cr, s.scene.state, w, h, top)
             if s.aim:
@@ -352,9 +390,9 @@ class Overlay:
 
     def draw_review(self, cr):
         x, w, h = self.w//2, self.review_width, self.review_height
-        p.surface(cr, x-w/2, 128, w, h, 22, p.INK, .99)
+        p.surface(cr, x-w/2, self.review_y, w, h, 22, p.INK, .99)
         p.color(cr, p.PAPER)
-        cr.move_to(x-w/2+22, 148)
+        cr.move_to(x-w/2+22, self.review_y+20)
         p.PangoCairo.show_layout(cr, self.review_text)
         cr.new_path()
         for key, label, bg, fg in (("deny", "Cancel", "#365660", p.PAPER),

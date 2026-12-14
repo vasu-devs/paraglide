@@ -11,6 +11,7 @@ Use ParaGlide only in windows and on sites where you have permission to act. A w
 | Open-ended requests | When enabled, the planner sends the task, bounded UI data, previous steps and up to three recent turns to an Ollama-compatible service on `127.0.0.1`. Simple location matching uses just names, roles and the question. |
 | Vision | With `--vision` and `--model`, a verified active-window image can go to that same service. On Hyprland the rectangular region can show overlapping windows, notifications or the overlay. X11 reads the active window's drawable. |
 | Web window | The optional [ephemeral WebKit context](https://webkitgtk.org/reference/webkit2gtk/stable/ctor.WebContext.new_ephemeral.html) is separate from other browser profiles. Sites still contact their own servers and can load third-party resources. They can observe field edits before submission. |
+| Private desktop | Xvfb frames go to the viewer in memory. The separate profile is kept on disk, including app settings, documents and any cookies, history or caches the app saves. Typed text goes to the private clipboard. |
 | Exports | An explicit SVG export records the drawing, including text and annotations. It uses a new owner-only file. Backup and sync tools may still copy it. |
 
 Direct commands do not require a model. A loopback address alone doesn't guarantee that a server keeps data local. Use a trusted server with locally installed weights. To disable cloud features on a self-managed Ollama server, start it with `OLLAMA_NO_CLOUD=1 ollama serve`, as described in [Ollama's FAQ](https://docs.ollama.com/faq). Avoid shared or untrusted services, model aliases and remote proxies. ParaGlide won't start a server or pull models at runtime.
@@ -26,8 +27,14 @@ Direct commands do not require a model. A loopback address alone doesn't guarant
 - The overlay and task worker run as the current user. Other programs with access to your session bus or accessibility service are part of the trust boundary. Do not run ParaGlide as root.
 - The application has no persistent activity log. Shell history, a local model server, crash logs, debug mode and third-party apps have independent retention policies. Prefer the overlay over command-line arguments for private text.
 
+## Private input
+
+In `control` mode, input goes through a Unix connection to the Xvfb process started for that session. The viewer checks its peer PID and user ID before each event. It never falls back to the host display. Automated clicks and drags are tied to one approval, the active window, focus, geometry and a small pixel sample at each endpoint. Focus inside a widget, overlays and changes elsewhere can escape those checks. Raw shortcuts, coordinates and text can affect anything reachable from the guest app, including sensitive fields. Review the live view before allowing a step.
+
+The private display separates input. It provides **no filesystem or network sandbox**. The applications are normal processes under your account. They can read files outside the separate profile and interact with other processes. Only use trusted apps with non-sensitive data. Keep the desktop visible during use. No approval is needed for your manual actions in the viewer. The guest clipboard can be read by other clients on that display. Profile directories are retained to preserve user data.
+
 ## Stop and report
 
-Click the square or run `paraglide stop`. `paraglide cancel` interrupts the current task and leaves the session open. Cancellation cannot undo completed actions. Check the application before repeating a step after a timeout or ambiguous result.
+Click the square or run `paraglide stop`. In private mode, confirm the additional close prompt only after saving. A crash, a termination signal or a display failure can end the session without that prompt. `paraglide cancel` interrupts the current task and leaves the session open. Cancellation cannot undo completed actions. Check the application before repeating a step after a timeout or ambiguous result.
 
 Report a security concern privately through the repository owner's GitHub contact or private vulnerability reporting if available. Include a minimal reproduction using invented content. Please omit personal screenshots, audio, model prompts, session keys and account data.

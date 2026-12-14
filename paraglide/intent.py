@@ -35,7 +35,7 @@ QUIT = {"end session", "end the session", "quit paraglide", "hang up", "end the 
 LOCAL = {
     "help", "hear", "clear", "undo", "answer", "style", "size", "clock",
     "railway", "refine", "suggest", "apply", "diagram", "branch", "geometry",
-    "checklist", "check", "export", "faster", "slower", "map_start", "map_end",
+    "checklist", "check", "export", "faster", "slower", "map_start", "map_end", "grid",
 }
 
 
@@ -118,6 +118,8 @@ def parse(original: str) -> Command:
         return Command("clear")
     if low in {"undo", "undo that", "go back one step", "undo annotation"}:
         return Command("undo")
+    if low in {"show grid", "show the grid", "grid", "hide grid", "hide the grid"}:
+        return Command("grid", text="hide" if low.startswith("hide") else "show")
     if low in {"go faster", "go even faster", "speed up", "faster", "go as fast as possible"}:
         return Command("faster")
     if low in {"go slower", "slow down", "slower"}:
@@ -172,6 +174,9 @@ def parse(original: str) -> Command:
         return Command("key", m[1].lower())
     if low in {"left", "right", "up", "down"}:
         return Command("key", low)
+    from .actions import direct_input
+    if extra := direct_input(s):
+        return extra
     if low in {"send it", "send the email", "send the message", "send this email", "send this message"}:
         return Command("click", "Send")
     if low in {"compose", "compose an email", "compose a new email", "new email"}:

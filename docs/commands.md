@@ -32,6 +32,27 @@ The program rechecks a target before acting. The review expires after 45 seconds
 
 <img src="images/review.png" width="760" alt="One-time approval for the Send button in the local GTK test form">
 
+## Private desktop
+
+Launch a trusted graphical app with `./bin/paraglide control -- APP [ARGUMENTS]`. Options such as `--listen`, `--wake Glide` and `--size 1280x800` go before the double dash. Do not combine this with `--compact`, `--web` or a host `--target`. The desktop runs Xvfb and Openbox and accepts X11 clients. Apps that need a hardware GPU, Wayland-only protocols or existing login sessions may not work.
+
+| Instruction | Effect inside the private display |
+| --- | --- |
+| Show grid · Hide grid | Overlay percentage guides |
+| Click at 30 55 · Double click at 40 25 | Left click at percentages from the top left |
+| Right click at 242 340 px · Middle click at 25 75 | Specify exact pixels with a trailing px or pixels |
+| Drag from 10 40 to 72 50 | Press the left button, move along the line, then release |
+| Move to 30 45 · Scroll down | Move the virtual pointer or send three wheel steps |
+| Press Ctrl+Shift+S · Press F5 · Key A | Send a shortcut or key to the focused window |
+| Type "Halló, 東京" | Paste up to 600 characters into the focused field using the private clipboard |
+| Left then up then right | Send three arrow keys in order |
+
+The toolbar stays above the app. Click inside the app to take over with your own keyboard and mouse. Click the middle toolbar button and the instruction field to return to commands. The host compositor can reserve shortcuts. The viewer forwards only keys it receives and can map to the private keymap. Losing focus releases held input. During a review, cancel the proposed step before resuming manual input.
+
+Check **both the window and the focused field** in the viewer. A gesture can affect any part of the private screen. Clicks, drags, pasted text and shortcuts ask first even with `--hands-free`. Direct arrows, moves and wheel steps run immediately when typed. For speech they need review unless hands-free mode is enabled. A sent event is no guarantee the app acted on it. Check the app, or ask it to **Read** a named field.
+
+The stop square or `paraglide stop` asks before closing the desktop. Cancel keeps your work open with the microphone off. Save before confirming. The guest profile under `$XDG_DATA_HOME/paraglide/desktops` (normally `~/.local/share/paraglide/desktops`) is retained. Its path is printed at launch. Use an absolute path to save somewhere else. See [the privacy boundaries](../SECURITY.md).
+
 ## Drawing and revision
 
 | Say or type | What happens |

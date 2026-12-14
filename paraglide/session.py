@@ -40,7 +40,7 @@ def voice_argv(config):
 
 class Worker:
     """A child with a JSON-lines pipe. Late events cannot affect a new turn."""
-    def __init__(self, argv, callback, voice=False):
+    def __init__(self, argv, callback, voice=False, env=None):
         self.callback = callback
         self.closed = False
         self.cancellable = None
@@ -48,7 +48,7 @@ class Worker:
         self.process = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf8",
             start_new_session=True, bufsize=1,
-            env={**os.environ, "OMP_NUM_THREADS": "2", "OPENBLAS_NUM_THREADS": "1"},
+            env={**(env if env is not None else os.environ), "OMP_NUM_THREADS": "2", "OPENBLAS_NUM_THREADS": "1"},
         )
         self.reader = threading.Thread(target=self._read, daemon=True)
         self.reader.start()
@@ -125,6 +125,8 @@ class Session:
         self.screen = [0, 0, 1024, 768]
         self.worker = self.voice = None
         self.web = None
+        self.desk = None
+        self.closing_desk = False
         self.closed = False
         self.listening = False
         self.speaking = False
@@ -178,6 +180,9 @@ class Session:
 
     def cancel(self, closing=False):
         self.pending.clear()
+        self.closing_desk = False
+        if self.desk:
+            self.desk.cancel()
         self.review = self.status = ""
         self.aim = None
         if self._timer:
@@ -188,7 +193,18 @@ class Session:
             self.worker = None
         self.refresh()
 
-    def stop(self):
+    def stop(self, force=False):
+        if self.closed:
+            return
+        if self.desk and not force:
+            self.interrupt()
+            self.disable_voice(wait=True)
+            self.editor = False
+            self.closing_desk = True
+            self.review = ("End the private desktop and close its apps?\n"
+                           "Unsaved changes can be lost. Cancel to save your work first.")
+            self.refresh()
+            return
         self.closed = True
         if self._escape_timer:
             GLib.source_remove(self._escape_timer)
@@ -296,12 +312,14 @@ class Session:
             while self.pending and self.pending[0].op not in LOCAL:
                 group.append(self.pending.popleft())
             opts = dict(target=self.target, numbers=self.numbers, screen=self.screen, web=bool(self.web),
+                        control=bool(self.desk),
                         model=self.config.model, port=self.config.port, vision=self.config.vision,
                         context=list(self.context), source=self.source,
                         instruction=self.turn if len(group) == 1 and not self.pending else "",
                         pace=self.pace, hands_free=self.config.hands_free)
             self.status = "Watching" if cmd.op == "watch" else "Working"
-            self.worker = Worker([sys.executable, "-I", "-c", TASK_BOOT, str(ROOT)], self.task_event)
+            self.worker = Worker([sys.executable, "-I", "-c", TASK_BOOT, str(ROOT)], self.task_event,
+                                 env=self.desk.env if self.desk else None)
             self.worker.send(json.dumps({"commands": [asdict(step) for step in group], "options": opts}))
             self.refresh()
         except (OSError, Problem) as exc:
@@ -328,6 +346,8 @@ class Session:
         kind, text = event["event"], event.get("text", "")
         if kind == "web" and self.web:
             self.web.request(worker, event["request"])
+        elif kind == "control" and self.desk:
+            self.desk.request(worker, event["request"], self)
         elif kind == "target":
             old = self.target
             self.target = event["target"]
@@ -353,7 +373,9 @@ class Session:
         elif kind == "working":
             self.status = text
         elif kind == "acted":
-            self.scene.annotate([], text)
+            self.scene.annotate([], "" if self.desk else text)
+            if self.desk and text != "Sent input to the private desktop.":
+                self.note(text, 1.8)
         elif kind == "review":
             self.review = text
             self.editor = False
@@ -370,6 +392,13 @@ class Session:
         self.refresh()
 
     def respond(self, yes):
+        if self.closing_desk:
+            if yes:
+                self.stop(force=True)
+            else:
+                self.cancel()
+                self.note("Control stopped. Your app is still open.", 1.5)
+            return
         if not self.worker or not self.review:
             return
         self._speech_cutoff = time.monotonic()

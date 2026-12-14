@@ -67,6 +67,25 @@ ParaGlide uses [AT-SPI](https://gnome.pages.gitlab.gnome.org/at-spi2-core/libats
 
 **Web pages.** Install `webkit2gtk-4.1` on Arch or `gir1.2-webkit2-4.1` on Ubuntu. Start a separate session with `./bin/paraglide --web https://example.org/`. Replace the address with a site you trust. It gets its own temporary WebKit profile. Each click or edit requires review. Directions dispatch page-local arrow events on sites that accept them. The page makes normal network requests.
 
+### Control an entire app
+
+For drawing surfaces, shortcuts or controls without labels, start an X11-compatible app inside ParaGlide's private desktop. You can click, drag, scroll or type directly in the viewer and take over between commands. Its virtual input stays inside that display.
+
+~~~sh
+# Arch / CachyOS
+sudo pacman -S --needed xorg-server-xvfb openbox python-xlib mousepad
+# Ubuntu / Debian
+sudo apt install xvfb openbox python3-xlib mousepad
+~~~
+
+~~~sh
+./bin/paraglide control -- mousepad --disable-server
+~~~
+
+Try **Type "First draft"**, **Press Ctrl+S**, or **Show grid** and **Click at 25 60**. Each click, paste, drag and shortcut needs a separate review. Replace Mousepad with an installed graphical application and its arguments. Use absolute paths for files.
+
+This creates a separate X server, clipboard, session bus and app profile. Apps still have your file and network permissions. Only launch software you trust. Save changes before confirming the end of a session. See [how private control works](docs/commands.md#private-desktop).
+
 **Open-ended requests.** Run a trusted local [Ollama](https://ollama.com/) server with a locally installed model that supports structured output. Start ParaGlide with `./bin/paraglide --model qwen2.5:3b-instruct`. Try “Point out where the recipient's email address belongs.” Every model-proposed change needs your approval. Active-window images require a separate `--vision` opt-in and a vision-capable model. Read [what gets shared](SECURITY.md) first.
 
 ## Stop or steer

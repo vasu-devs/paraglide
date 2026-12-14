@@ -85,6 +85,12 @@ class Task:
         return snapshot
 
     def execute(self, cmd):
+        if self.opts.get("control") and (cmd.op in {"gesture", "shortcut", "key"}
+                                         or (cmd.op in {"append", "scroll"} and not cmd.target)):
+            from .actions import operate
+            return operate(self, cmd, self.source)
+        if cmd.op in {"gesture", "shortcut"}:
+            raise Problem("This needs a private desktop. Start with “paraglide control -- APP”.")
         if cmd.op == "windows":
             names = [t.label for t, _, _ in self.desktop.windows()]
             self.send("say", text="\n".join(names[:8]) or "No accessible windows.")
@@ -93,6 +99,8 @@ class Task:
             self.target = cmd.target
             self.numbers = {}
         if cmd.op == "open":
+            if self.opts.get("control"):
+                raise Problem("Open files from inside the private app, or start a separate session.")
             if self.opts.get("web"):
                 raise Problem("This session is restricted to its own web window.")
             self.send("say", text=open_app(cmd.target, self.approve))

@@ -8,7 +8,7 @@ import shutil
 import signal
 import subprocess
 import sys
-from pathlib import Path
+import re
 
 from . import __version__
 
@@ -16,7 +16,7 @@ from . import __version__
 def parser():
     p = argparse.ArgumentParser(prog="paraglide", description="Voice, text and screen annotations for Linux.")
     p.add_argument("--version", action="version", version=f"ParaGlide {__version__}")
-    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "stop", "cancel", "ask", "doctor"),
+    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "stop", "cancel", "ask", "doctor", "control"),
                    default="start", help="Start or control the current session.")
     p.add_argument("instruction", nargs="*", help="Text for ask. Quote as a single argument.")
     p.add_argument("--listen", action="store_true", help="Start with the microphone on.")
@@ -24,7 +24,8 @@ def parser():
     p.add_argument("--web", metavar="HTTPS_URL", help="Work only in a separate, ephemeral WebKit window.")
     p.add_argument("--monitor", type=int, help="Monitor index, starting at zero.")
     p.add_argument("--compact", action="store_true", help="Use a standalone window instead of a transparent overlay.")
-    p.add_argument("--export-dir", default=str(Path.home() / "Documents/ParaGlide"))
+    p.add_argument("--size", default="1280x800", help="Private desktop dimensions, e.g. 1280x800.")
+    p.add_argument("--export-dir", default=os.path.expanduser("~/Documents/ParaGlide"))
     p.add_argument("--model", default=os.getenv("PARAGLIDE_MODEL", ""),
                    help="Enable a locally installed Ollama model for open-ended requests.")
     p.add_argument("--port", type=int, default=11434, help="Ollama loopback port.")
@@ -44,7 +45,22 @@ def parser():
 
 def parse_args(argv):
     p = parser()
+    application = []
+    if "--" in argv and "control" in argv[:argv.index("--")]:
+        split = argv.index("--")
+        argv, application = argv[:split], argv[split+1:]
     args = p.parse_args(argv)
+    args.control = application
+    if args.action == "control":
+        if not args.control or args.web or args.compact or args.target:
+            p.error("use paraglide control [options] -- APP [app arguments] with no --web, --compact or --target")
+    elif application:
+        p.error("use control before -- APP")
+    if not re.fullmatch(r"\d{3,4}x\d{3,4}", args.size):
+        p.error("use --size WIDTHxHEIGHT")
+    args.size = tuple(int(v) for v in args.size.split("x"))
+    if not (640 <= args.size[0] <= 2560 and 480 <= args.size[1] <= 1440):
+        p.error("private desktop size must be between 640x480 and 2560x1440")
     if args.action == "ask" and not args.instruction:
         p.error("ask requires an instruction")
     if args.action != "ask" and args.instruction:
@@ -95,6 +111,10 @@ def doctor(config):
     print(f"{'Voice Python':<19} {speech_python()}")
     print(f"{'Local planner':<19} {config.model or 'off'}")
     print(f"{'Window capture':<19} {'opted in' if config.vision else 'off'}")
+    missing = [x for x in ("Xvfb", "openbox", "dbus-daemon") if not shutil.which(x)]
+    if not importlib.util.find_spec("Xlib"):
+        missing.append("python-xlib")
+    print(f"{'Private control':<19} {'missing ' + ', '.join(missing) if missing else 'available'}")
     if config.check_voice:
         result = subprocess.run([*voice_argv(config), "--load-only"], timeout=90,
                                 env={**os.environ, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"})
@@ -111,6 +131,7 @@ def main(argv=None):
         import gi
         gi.require_version("Gtk", "3.0")
         from gi.repository import Gio, GLib, Gtk
+        from .intent import Problem
         from .ui import Overlay
     except (ImportError, ValueError) as exc:
         print(f"Can't load the native interface ({exc}). See the Linux dependencies in README.md.", file=sys.stderr)
@@ -154,7 +175,7 @@ def main(argv=None):
         elif action not in ("stop", "cancel"):
             try:
                 active = Overlay(app, args)
-            except (ValueError, RuntimeError, ImportError) as exc:
+            except (ValueError, RuntimeError, ImportError, Problem) as exc:
                 print(exc, file=sys.stderr)
                 return 1
             if args.listen:
@@ -165,7 +186,7 @@ def main(argv=None):
 
     def stop():
         if active and not active.session.closed:
-            active.session.stop()
+            active.session.stop(force=True)
         app.quit()
         return False
 
