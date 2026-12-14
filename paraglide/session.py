@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 from collections import deque
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from gi.repository import GLib
@@ -23,6 +23,10 @@ ROOT = Path(__file__).resolve().parent.parent
 TASK_BOOT = (
     "import sys;sys.path.insert(0,sys.argv[1]);"
     "from paraglide.task import main;raise SystemExit(main())"
+)
+MAP_BOOT = (
+    "import sys;sys.path.insert(0,sys.argv[1]);"
+    "from paraglide.discussion import main;raise SystemExit(main())"
 )
 
 
@@ -153,6 +157,9 @@ class Session:
         self._format_followup = None
         self.expected_field = ""
         self._escape_timer = None
+        self._conversation = False
+        self._map_notes = ""
+        self.map_worker = None
 
     def caption(self):
         if self.review:
@@ -160,7 +167,7 @@ class Session:
         if self.status:
             return self.status
         if self.scene.state.mapping:
-            return "Live map"
+            return "Mapping…" if self.map_worker else "Live map"
         if self.voice:
             if not self.listening:
                 return "Starting…"
@@ -184,6 +191,7 @@ class Session:
         self.refresh()
 
     def cancel(self, closing=False):
+        self._forget_notes(wait=closing)
         self.pending.clear()
         self._format_followup = None
         self.expected_field = ""
@@ -253,6 +261,7 @@ class Session:
         self._speech_cutoff = time.monotonic()
         if self.scene.state.mapping:
             self.scene.do(Command("map_end"))
+        self._conversation = False
         self.cancel()
 
     def submit(self, text, source="text", expected_field=""):
@@ -262,13 +271,18 @@ class Session:
                 return
             if source == "speech" and self.review and steps[0].op not in ("stop", "quit"):
                 return  # a microphone transcript is never consent
+            if len(steps) > 1 and any(step.op == "map_start" for step in steps):
+                raise Problem("Start a live diagram as a separate instruction.")
             if self.scene.state.mapping and steps[0].op not in {"stop", "quit"}:
                 if len(steps) != 1 or steps[0].op not in {
                     "branch", "clear", "undo", "map_start", "map_end", "export"
                 }:
-                    # Live diagrams are local and isolated. Neither ambient
-                    # speech nor typed notes can drive another application.
-                    self.scene.listen_to_map(steps[0].text if steps[0].op == "ask" else text)
+                    # Neither notes nor model output may enter the app worker.
+                    if self._conversation:
+                        if len(steps) == 1 and steps[0].op == "ask":
+                            self._map_turn(steps[0].text)
+                    else:
+                        self.scene.listen_to_map(steps[0].text if steps[0].op == "ask" else text)
                     self.editor = False
                     self.refresh()
                     return
@@ -309,12 +323,20 @@ class Session:
         try:
             if cmd.op in LOCAL:
                 if cmd.op == "export":
-                    self.export()
+                    self.export(cmd.arg)
                 elif cmd.op in {"faster", "slower"}:
                     self.pace = .05 if cmd.op == "faster" else .65
                     self.note("Quick steps" if cmd.op == "faster" else "Slower steps", 1.6)
                 else:
+                    if cmd.op == "map_start" and cmd.arg == "conversation" and not self.model_host:
+                        raise Problem("Use --local for conversation maps, or start a live diagram without a model.")
                     self.scene.do(cmd)
+                    if cmd.op == "map_start":
+                        self._conversation = cmd.arg == "conversation"
+                        if self._conversation:
+                            self.model_host.warm()
+                    elif not self.scene.state.mapping:
+                        self._conversation = False
                     if cmd.op == "clear":
                         self.numbers = {}
                     if cmd.op == "apply":
@@ -446,6 +468,55 @@ class Session:
             self.note(str(exc))
         self.refresh()
 
+    def _forget_notes(self, wait=False):
+        self._map_notes = ""
+        if self.map_worker:
+            self.map_worker.close(wait=wait)
+            self.map_worker = None
+
+    def _map_turn(self, text=""):
+        """One read-only extraction at a time. Coalesce fragments during inference."""
+        from .discussion import WINDOW, add_groups
+        if not self.model_host or not self.model_host.running():
+            self._forget_notes()
+            raise Problem("The local map model stopped. Restart the session or use explicit branches.")
+        if text:
+            self._map_notes = (self._map_notes+" "+text).strip()[-WINDOW:]
+            state = self.scene.state
+            immediate = add_groups(state.diagram, None, self._map_notes)
+            self.scene.set(replace(state, diagram=immediate))
+        if self.map_worker or not self._map_notes:
+            return
+        notes = self._map_notes
+
+        def receive(worker, event):
+            if (self.map_worker is not worker or self.closed or not self.scene.state.mapping
+                    or not self._conversation):
+                return
+            worker.close()
+            self.map_worker = None
+            if event["event"] == "map":
+                state = self.scene.state
+                updated = add_groups(state.diagram, event.get("data"), notes)
+                self.scene.set(replace(state, diagram=updated))
+                if self._map_notes != notes:
+                    try:
+                        self._map_turn()
+                    except (OSError, Problem) as exc:
+                        self.note(str(exc))
+            else:
+                self._forget_notes()
+                self.note("Couldn't interpret those notes. Try an explicit branch.")
+            self.refresh()
+
+        try:
+            self.map_worker = Worker([sys.executable, "-I", "-c", MAP_BOOT, str(ROOT)], receive)
+            self.map_worker.send(json.dumps(dict(model=self.config.model, port=self.model_host.port,
+                                                topic=self.scene.state.diagram[0][0], text=notes)))
+        except (OSError, Problem):
+            self._forget_notes()
+            raise
+
     def enable_voice(self):
         if not self.voice:
             try:
@@ -456,6 +527,7 @@ class Session:
         self.refresh()
 
     def disable_voice(self, wait=False):
+        self._forget_notes(wait=wait)
         self._format_followup = None
         if self.voice:
             self.voice.close(wait=wait)
@@ -504,16 +576,23 @@ class Session:
             self.note("Couldn't hear that clearly.", 2)
         self.refresh()
 
-    def export(self):
-        from .paint import cairo, paint_scene
+    def export(self, kind=""):
         if self.scene.state == State():
             raise Problem("Draw something first.")
+        board = None
+        if kind == "excalidraw":
+            from .board import document
+            board = document(self.scene.state.diagram)
         root = Path(self.config.export_dir).expanduser()
-        root.mkdir(parents=True, exist_ok=True)
-        path = root / (dt.datetime.now().strftime("ParaGlide-%Y%m%d-%H%M%S-%f") + ".svg")
-        width, height = self.screen[2:]
-        with path.open("xb") as f:
-            os.fchmod(f.fileno(), 0o600)
-            with cairo.SVGSurface(f, width, height) as surf:
-                paint_scene(cairo.Context(surf), self.scene.state, width, height)
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        suffix = ".excalidraw" if board else ".svg"
+        path = root / (dt.datetime.now().strftime("ParaGlide-%Y%m%d-%H%M%S-%f") + suffix)
+        with open(path, "xb", opener=lambda p, flags: os.open(p, flags, 0o600)) as f:
+            if board:
+                f.write(json.dumps(board, ensure_ascii=False, indent=2).encode("utf-8"))
+            else:
+                from .paint import cairo, paint_scene
+                width, height = self.screen[2:]
+                with cairo.SVGSurface(f, width, height) as surf:
+                    paint_scene(cairo.Context(surf), self.scene.state, width, height)
         self.note("Saved " + str(path))

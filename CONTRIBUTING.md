@@ -57,6 +57,7 @@ To replay the reference, supply a local video you are entitled to use. The tests
 /usr/bin/python3 tests/replay.py /path/to/reference.mp4 --web
 /usr/bin/python3 tests/replay.py /path/to/reference.mp4 --pipewire
 /usr/bin/python3 tests/replay.py /path/to/reference.mp4 --sample formatting
+/usr/bin/python3 tests/replay.py /path/to/reference.mp4 --sample diagram --frames /tmp/paraglide-board
 ~~~
 
 Keep the original broadcast timeline. The first command after setup tests decoding and command order. The second feeds the same audio at its original speed through the GTK session and a real fixture, then checks two reviewed edits in memory. Use `--sample editing` to isolate the fourth clip. The third checks the page's received arrow events. See [what the measurements mean](docs/evidence.md).
@@ -64,6 +65,20 @@ Keep the original broadcast timeline. The first command after setup tests decodi
 The fourth runs the live recorder against a private [PipeWire loopback](https://docs.pipewire.org/page_module_loopback.html). It needs bubblewrap, unprivileged user namespaces, PipeWire tools and WirePlumber's policy profile. The test mounts selected code and speech files read-only and supplies a fresh device tree, network namespace, home and session bus. It checks the GTK states and confirms that muting removes the capture stream. It cannot access your microphone or speakers.
 
 The formatting check runs separately. It gives Whisper the spelling of the product name, uses a 1,408 ms pause, and replays the original audio against a local editable draft. The test authorises only three specific format proposals. It verifies the actual DOM, rendered typographic styles and unchanged draft text in WebKit.
+
+The conversation check requires the local model from `./bin/setup-model`. It supplies only the topic and spelling hint, reads the same timed speech as the application and checks the entire parent-child tree. With `--frames`, it writes the rendered overlay and an editable file.
+
+To test the actual Excalidraw importer, use a fresh temporary directory for the test libraries. They are optional and never used by the installed app. This also works with a board from the GTK `tests/ui.py` run. Pass one file to the checker.
+
+~~~sh
+packages=$(mktemp -d)
+npm install --prefix "$packages" --ignore-scripts --no-fund --no-audit \
+  @excalidraw/excalidraw@0.18.1 react@18.3.1 react-dom@18.3.1 esbuild@0.25.12
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/excalidraw.py \
+  "$packages" /tmp/paraglide-board/*.excalidraw
+~~~
+
+WebKit blocks network content by policy. The test checks label and connector bindings, edits one label, serializes with the editor library, reloads and renders to SVG in memory.
 
 To test visual search, use the full broadcast timeline and the model from `./bin/setup-scene-search`. No reference frames are saved.
 

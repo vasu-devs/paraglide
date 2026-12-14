@@ -11,6 +11,7 @@ import gi
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Pango, PangoCairo
+from .scene import tree_spans
 
 INK, PAPER, ICE = "#10242B", "#EEF5F6", "#C5E6EB"
 OCEAN, SKY, ROSE = "#087FBB", "#4FCFEC", "#FF777A"
@@ -267,23 +268,8 @@ def paint_clock(cr, s, w, h, top, now):
 
 
 def paint_tree(cr, tree, w, h, top):
-    depths, points = [], []
-    children = [[] for _ in tree]
-    for i, (_, parent) in enumerate(tree):
-        depths.append(0 if parent < 0 else depths[parent]+1)
-        if parent >= 0:
-            children[parent].append(i)
-    # Give each subtree a contiguous span. Sorting an entire level by
-    # insertion order can cross the edges when an earlier branch grows.
-    spans = [None] * len(tree)
-    def allocate(i, start):
-        end = start
-        for child in children[i]:
-            end = allocate(child, end)
-        end = max(start+1, end)
-        spans[i] = (start, end)
-        return end
-    leaves = allocate(0, 0)
+    depths, spans, leaves = tree_spans(tree)
+    points = []
     slot = min(236, (w-24)/leaves)
     rows = max(depths)+1
     step = min(126, (h-top-26)/rows)

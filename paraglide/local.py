@@ -13,6 +13,7 @@ import signal
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 
 from .intent import Problem
@@ -78,6 +79,8 @@ class ModelHost:
         if not binary:
             raise Problem("Install Ollama to run a local model.")
         self.process = self.temp = None
+        self.model = model
+        self._warming = None
         try:
             self.temp = tempfile.TemporaryDirectory(prefix="paraglide-model-")
             home = Path(self.temp.name)
@@ -115,6 +118,27 @@ class ModelHost:
     def running(self):
         return self.process and self.process.poll() is None
 
+    def warm(self):
+        """Begin loading during a conversation, without sending a prompt or any user data."""
+        if not self.running() or (self._warming and self._warming.is_alive()):
+            return
+
+        def load():
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+            try:
+                request = {"model": self.model, "stream": False,
+                           "options": {"num_ctx": 4096, "num_thread": 2}}
+                conn.request("POST", "/api/generate", json.dumps(request),
+                             {"Content-Type": "application/json"})
+                conn.getresponse().read(4096)
+            except (http.client.HTTPException, OSError):
+                pass  # A normal request still reports any model errors.
+            finally:
+                conn.close()
+
+        self._warming = threading.Thread(target=load, name="map-load", daemon=True)
+        self._warming.start()
+
     def wait_until_ready(self, name, digest):
         deadline = time.monotonic()+9
         while self.running() and time.monotonic() < deadline:
@@ -147,6 +171,9 @@ class ModelHost:
                     os.killpg(self.process.pid, signal.SIGKILL)
                 self.process.wait()
         self.process = None
+        if self._warming:
+            self._warming.join(timeout=1)
+            self._warming = None
         if self.temp:
             self.temp.cleanup()
             self.temp = None

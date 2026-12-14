@@ -114,6 +114,18 @@ To work with unlabelled objects, end the current session and run `./bin/paraglid
 
 Images are opt-in. Direct actions, voice commands and private control work without the planning model. See [model options](docs/commands.md#local-inference) and [what gets shared](SECURITY.md).
 
+## Map a discussion
+
+Try **Start a live diagram of Studio** and say **The three components are sound, picture and lighting**. Say **Sound includes the microphone and the mixer**. Explicit relationships work without a model.
+
+For conversational speech, set up voice and the local model above. Start a new session with your chosen topic.
+
+~~~sh
+./bin/paraglide ask "Map our conversation about Studio" --local --listen
+~~~
+
+ParaGlide looks for related groups in recent speech. Check its interpretation and try **Rename branch Sound to Audio**, **Undo** or **Move branch Mixer under Picture**. Say **Finish the diagram**, then **Export Excalidraw**. The file contains editable shapes, text and arrows. See [live diagrams](docs/commands.md#live-diagrams).
+
 ## Edit a video
 
 Install FFmpeg with H.264 and AAC support. Use `./bin/paraglide video` to choose a local clip, or give its path.

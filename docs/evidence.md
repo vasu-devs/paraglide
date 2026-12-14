@@ -37,6 +37,18 @@ A separate offline comparison used the same three clips, silence threshold and b
 
 This small sample favoured `base.en` for short English commands. All four models sometimes misheard instructions in a longer post-production excerpt. A request to change one speaker's audio can't be fulfilled with the global gain control. Check the target, numbers and effects before approving a step.
 
+### Conversation to an editable diagram
+
+The [whiteboard excerpt](https://www.youtube.com/watch?v=suIHOhNhgao&t=621s) ran at its original speed from 10:21.68 to 10:44.55. The harness supplied the root topic and the same word as a spelling hint, then played the discussion. The local model and grouping rules added the three components, and then the three subparts under Speed. A separate spoken app command produced no app action. The GTK screenshot below was taken after muting.
+
+<img src="images/discussion.png" width="720" alt="The spoken discussion mapped to three main branches and three subparts under Speed">
+
+With `base.en` on the CPU, the two visible updates occurred 18.26 and 20.27 seconds after starting the worker. With GPU speech they occurred after 17.22 and 19.52 seconds. Both used a local GPU for Qwen3-VL. Unlike the decoder measurements, these times include speech playback and worker startup. The implementation uses [Ollama preloading](https://docs.ollama.com/faq#how-can-i-preload-a-model-into-ollama-to-get-faster-response-times) when the user requests a conversation map.
+
+An earlier run missed the second level. The mapper now checks for explicit named lists as well as model-suggested groups. This clip helped develop the rules. Long pauses, unfamiliar topics and inferred connections can still produce incorrect or missing branches.
+
+Excalidraw 0.18.1 loaded each real export in a disconnected WebKit instance. Its API changed a label, saved, reopened and rendered the result to SVG. The test checked all seven original labels, six connectors and their bindings in both directions. A separate GTK run renamed and moved a branch, removed a subtree, undid all three edits and exported a six-label board with owner-only permissions.
+
 ### Captured from the running overlay
 
 <img src="images/reply.png" width="640" alt="Initial white reply in the GTK overlay">
@@ -75,7 +87,7 @@ See [the reproduction commands](../CONTRIBUTING.md) and [the current Linux check
 | Always-on computer understanding and fast interruption | No continuous desktop video stream or proprietary model. Live microphone quality, room noise, accents, user-specific shortcuts and full end-to-end latency need separate checks. |
 | [Autonomous game play](https://www.youtube.com/watch?v=suIHOhNhgao&t=500s) | Spoken directions were tested against controls and a WebKit keyboard receiver. Autonomous game strategy and compatibility with a particular game are unverified. |
 | [Email](https://www.youtube.com/watch?v=suIHOhNhgao&t=530s) | Local forms exercised drafting, formatting and review. No Gmail account, external send, automatic contact selection or delivery was used. Real sites may reject the edits. |
-| [Live illustration](https://www.youtube.com/watch?v=suIHOhNhgao&t=614s) | The live map handles explicit relationships in the overlay. Free-form meeting interpretation and native Excalidraw collaboration are outside this release. |
+| [Live illustration](https://www.youtube.com/watch?v=suIHOhNhgao&t=614s) | The map extracts short lists and explicit relationships. Other discussions, live collaboration and synchronisation with an open Excalidraw tab are unverified. |
 | [Media and camera](https://www.youtube.com/watch?v=suIHOhNhgao&t=705s) | Search ranks a sample of the selected video. Short or absent shots can produce misleading results. Physical camera capture is unverified. The second recorded throw needed a manual correction. Lighting, viewing angle and overlapping hands affect recognition. |
 | [Illustrator](https://www.youtube.com/watch?v=suIHOhNhgao&t=835s) and [video editing](https://www.youtube.com/watch?v=suIHOhNhgao&t=1095s) | The clock uses a GTK overlay and SVG export. The single-clip editor uses FFmpeg. Native Adobe project manipulation, speaker isolation, physical speaker playback and multi-track timelines are unverified. |
 | Other desktops and model configurations | A live Hyprland session, real multi-monitor alignment, visually complex third-party apps, unrelated websites, other accessibility toolkits and arbitrary local models haven't been verified. |

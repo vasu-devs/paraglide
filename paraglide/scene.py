@@ -68,17 +68,76 @@ def validate_tree(nodes):
     return tuple(nodes)
 
 
-def extend_tree(tree, parent, labels):
-    match = [i for i, (label, _) in enumerate(tree) if norm(label) == norm(parent)]
+def tree_spans(tree):
+    """Depth and contiguous leaf range of each node, for screen and file."""
+    depths, spans = [], [None]*len(tree)
+    children = [[] for _ in tree]
+    for i, (_, parent) in enumerate(tree):
+        depths.append(0 if parent < 0 else depths[parent]+1)
+        if parent >= 0:
+            children[parent].append(i)
+
+    # Ordering a whole level by creation time can cross edges when an
+    # earlier sibling gains a child. Keep each subtree in its own interval.
+    def allocate(i, start):
+        end = start
+        for child in children[i]:
+            end = allocate(child, end)
+        end = max(start+1, end)
+        spans[i] = (start, end)
+        return end
+
+    leaves = allocate(0, 0)
+    return depths, spans, leaves
+
+
+def node_index(tree, name):
+    match = [i for i, (label, _) in enumerate(tree) if norm(label) == norm(name)]
     if len(match) != 1:
         raise Problem("Choose one existing branch by name.")
+    return match[0]
+
+
+def extend_tree(tree, parent, labels):
+    index = node_index(tree, parent)
     nodes = list(tree)
-    existing = {norm(label) for label, p in tree if p == match[0]}
+    existing = {norm(label) for label, p in tree if p == index}
     for label in labels:
         if label and norm(label) not in existing:
-            nodes.append((label, match[0]))
+            nodes.append((label, index))
             existing.add(norm(label))
     return validate_tree(nodes)
+
+
+def edit_tree(tree, cmd):
+    if not cmd.arg:
+        return extend_tree(tree, cmd.target, items(cmd.text))
+    index = node_index(tree, cmd.target)
+    if cmd.arg == "rename":
+        if any(norm(name) == norm(cmd.text) and i != index for i, (name, _) in enumerate(tree)):
+            raise Problem("That name is already used. Choose a different branch name.")
+        nodes = list(tree)
+        nodes[index] = (cmd.text, nodes[index][1])
+        return validate_tree(nodes)
+    if not index or cmd.arg not in {"move", "remove"}:
+        raise Problem("Choose a branch below the root. Use Clear to remove the whole diagram.")
+    subtree = {index}
+    for i, (_, parent) in enumerate(tree):
+        if parent in subtree:
+            subtree.add(i)
+    order = [i for i in range(len(tree)) if i not in subtree]
+    nodes = list(tree)
+    if cmd.arg == "move":
+        destination = node_index(tree, cmd.text)
+        if destination in subtree:
+            raise Problem("A branch can't be moved under itself or one of its children.")
+        if destination == tree[index][1]:
+            return tree
+        nodes[index] = (tree[index][0], destination)
+        order.extend(sorted(subtree))
+    # Parents always precede children, even when moved to a newer branch.
+    new = {old: i for i, old in enumerate(order)}
+    return validate_tree([(nodes[i][0], new.get(nodes[i][1], -1)) for i in order])
 
 
 def map_sentence(tree, sentence):
@@ -191,11 +250,12 @@ class Scene:
             else:
                 self.set(replace(s, clock="railway", ticks=True, text="", progress=3))
         elif op in {"diagram", "map_start"}:
-            self.set(State(diagram=diagram(cmd.text), mapping=op == "map_start"))
+            tree = validate_tree([(cmd.text, -1)]) if cmd.arg == "conversation" else diagram(cmd.text)
+            self.set(State(diagram=tree, mapping=op == "map_start"))
         elif op == "map_end":
             self.set(replace(s, mapping=False))
         elif op == "branch":
-            self.set(replace(s, diagram=extend_tree(s.diagram, cmd.target, items(cmd.text))))
+            self.set(replace(s, diagram=edit_tree(s.diagram, cmd)))
         elif op == "checklist":
             labels = items(cmd.text)
             if not 1 <= len(labels) <= 10 or any(len(x) > 60 for x in labels):

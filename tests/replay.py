@@ -54,6 +54,11 @@ def desktop(path, name, model, pause, web=False, frames=None, video=None, pipewi
         from pipewire import isolated
         isolated(path, snapshot, env.resolve())
         return
+    if name == "diagram":
+        subprocess.run([sys.executable, str(ROOT/"tests/headless.py"), sys.executable,
+                        str(ROOT/"tests/voice_diagram.py"), str(path), snapshot, str(env),
+                        str(pause), device, str(frames.resolve()) if frames else ""], check=True)
+        return
     if name == "formatting":
         subprocess.run([sys.executable, str(ROOT/"tests/headless.py"), sys.executable,
                         str(ROOT/"tests/voice_web.py"), str(path), snapshot, str(env.resolve()),
@@ -103,7 +108,7 @@ def main():
     parser.add_argument("--model", default="base.en")
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
     parser.add_argument("--pause", type=int)
-    parser.add_argument("--sample", choices=[row[0] for row in SAMPLES]+["editing", "formatting"])
+    parser.add_argument("--sample", choices=[row[0] for row in SAMPLES]+["editing", "formatting", "diagram"])
     parser.add_argument("--desktop", action="store_true",
                         help="Replay at the original speed into a private, offline GTK window.")
     parser.add_argument("--web", action="store_true",
@@ -125,19 +130,20 @@ def main():
     correct = True
     with tempfile.TemporaryDirectory() as tmp:
         for name, start, duration, expected in SAMPLES+[("editing", 1108, 16, ["cut", "after"]),
-                                                        ("formatting", 563.4, 24.6, [])]:
+                                                        ("formatting", 563.4, 24.6, []),
+                                                        ("diagram", 621.68, 22.87, [])]:
             if args.sample and name != args.sample:
                 continue
             if name == "editing" and not (args.desktop or args.sample):
                 continue
-            if name == "formatting" and not args.sample:
+            if name in {"formatting", "diagram"} and not args.sample:
                 continue  # Uses an explicit vocabulary hint. Measure it separately.
             pause = args.pause or {"editing": 1472, "formatting": 1408}.get(name, 288)
             wav = pathlib.Path(tmp) / (name + ".wav")
             subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1",
                             "-ss", str(start), "-t", str(duration), "-i", str(args.video.resolve()),
                             "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)], check=True)
-            if args.desktop or name in {"editing", "formatting"}:
+            if args.desktop or name in {"editing", "formatting", "diagram"}:
                 desktop(wav, name, args.model, pause, args.web, args.frames, args.video,
                         args.pipewire, args.device)
                 continue

@@ -1,4 +1,5 @@
 """Real GTK render and session checks, on a private, disconnected display."""
+import json
 import os
 import pathlib
 import subprocess
@@ -84,7 +85,7 @@ try:
     assert s.scene.state.clock == "railway"
     capture("railway")
     entered("Export SVG")
-    assert list(dest.glob("ParaGlide-*.svg"))
+    assert max(dest.glob("ParaGlide-*.svg")).stat().st_mode & 0o777 == 0o600
     entered("Draw a diagram of ParaGlide with Voice, Text and Screen")
     entered("Add Whisper and Silence detection under Voice")
     capture("diagram")
@@ -96,8 +97,28 @@ try:
     assert s.worker is None and not s.review and s.caption() == "Live map"
     assert s.scene.state.diagram[-2:] == (("Microphone", 1), ("Mixer", 1))
     capture("live-map")
+    original_tree = s.scene.state.diagram
+    entered("Rename branch Sound to Audio")
+    assert s.scene.state.diagram[1] == ("Audio", 0)
+    entered("Move branch Mixer under Picture")
+    assert s.scene.state.diagram[-1] == ("Mixer", 2)
+    entered("Remove branch Picture")
+    assert len(s.scene.state.diagram) == 4 and s.scene.state.mapping
+    for _ in range(3):
+        entered("Undo")
+    assert s.scene.state.diagram == original_tree
+    print("PASS  Renamed and moved a branch, removed a subtree and undid each change", flush=True)
     entered("Finish the diagram")
     assert not s.scene.state.mapping and len(s.scene.state.diagram) == 6
+    entered("Export Excalidraw")
+    board = max(dest.glob("ParaGlide-*.excalidraw"))
+    assert board.stat().st_mode & 0o777 == 0o600
+    data = json.loads(board.read_bytes())
+    assert not data["files"] and len(data["elements"]) == 17
+    assert [n["originalText"] for n in data["elements"] if n["type"] == "text"] == [
+        name for name, _ in s.scene.state.diagram]
+    assert "Press Send" not in board.read_text()
+    print("PASS  Owner-only Excalidraw file with six editable labels and five connectors", flush=True)
     print("PASS  Live map grew from spoken sentences and ignored app actions", flush=True)
     entered("Clear")
     entered("Set the subject to Flight plan")

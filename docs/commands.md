@@ -97,7 +97,22 @@ Export SVG
 
 <img src="images/live-map.png" width="760" alt="A Studio diagram with three components and two children under Sound">
 
-Use an existing branch name with “includes”, “depends on”, “contains”, “has”, “consists of” or “branches into”. Try “Under Sound, add Headphones”. Live mode understands explicit relationships, skips unrelated conversation and never calls the planner or controls another app. Finish the diagram or say **Stop** before giving other tasks. Diagrams support 14 short labels over six levels with up to five labels per level.
+Use an existing branch name with “includes”, “depends on”, “contains”, “has”, “consists of” or “branches into”. Try “Under Sound, add Headphones”. This explicit mode uses local grammar and never calls the model.
+
+For a less structured discussion, launch with `--local` and ask **Map our conversation about Studio**. This requires the [session model](#local-inference) and a short root topic. With voice enabled, pause between thoughts. ParaGlide groups recent words into candidate branches. A group needs at least two supported names, and the proposed parent must already have a unique label. The model can misinterpret relationships. Watch the diagram update and check the result.
+
+In either mode, the live map ignores app commands. Use **Finish the diagram** or **Stop** before asking it to work in another app. Wait for the desired branches to appear before finishing. Ending a map drops pending interpretation. The displayed diagram remains editable.
+
+| Command | Result |
+| --- | --- |
+| Rename branch Sound to Audio | Keep the children and change the label |
+| Move branch Mixer under Picture | Move the entire branch to a different parent |
+| Remove branch Picture | Remove that subtree from the drawing |
+| Undo | Restore the previous drawing |
+| Export Excalidraw | Write an editable diagram to a new `.excalidraw` file |
+| Export SVG | Save a vector picture of the overlay |
+
+Diagrams support 14 labels of up to 52 characters, six levels and up to five labels per level. Exports go to `~/Documents/ParaGlide` or the directory passed with `--export-dir`. The [Excalidraw file](https://docs.excalidraw.com/docs/codebase/json-schema) contains labelled boxes and bound arrows. Open it in a trusted editor. ParaGlide never uploads the file or synchronises future changes.
 
 ## Video editing
 

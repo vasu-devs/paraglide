@@ -171,6 +171,8 @@ def parse(original: str) -> Command:
         return Command("slower")
     if low in {"save drawing", "save the drawing", "save as svg", "export svg", "export", "save it as svg"}:
         return Command("export")
+    if match(r"(?:export|save)(?: (?:it|the diagram|the map))?(?: as| to)? (?:an? )?excal[ia]?draw(?: file)?"):
+        return Command("export", arg="excalidraw")
     if m := match(r"(?:make|write|change|turn|set|put)\s+(?:(?:the|it|that|this|those|your)\s+)*(?:(background|text|reply|answer|colour|color)\s+)?(?:in |to |color |colour )*(" + COLOUR + ")"):
         name = m[2].lower()
         return Command("style", (m[1] or "").lower(), COLORS.get(name, name))
@@ -188,6 +190,8 @@ def parse(original: str) -> Command:
         return Command("apply")
     if match(r"(?:apply|implement) (?:those|them|those changes) (?:in|on) .+"):
         return Command("apply", arg="external")
+    if m := match(r"(?:map|diagram) (?:our|this|the) (?:conversation|discussion|meeting) (?:on|about)[ :]+(.+)"):
+        return Command("map_start", text=unquote(m[1]), arg="conversation")
     if m := match(r"(?:start|draw|create|make) (?:a )?live (?:diagram|mind map)(?: of| for| about)?[ :]+(.+)"):
         return Command("map_start", text=m[1])
     if match(r"(?:stop|finish|end) (?:the )?(?:live )?(?:diagram|mind map|mapping)"):
@@ -196,6 +200,12 @@ def parse(original: str) -> Command:
         return Command("diagram", text=m[1])
     if m := match(r"(?:add|put) (.+?) (?:under|below|beneath) (.+)"):
         return Command("branch", target=unquote(m[2]), text=m[1])
+    if m := match(r"rename (?:the )?(?:branch|node) (.+?) to (.+)"):
+        return Command("branch", unquote(m[1]), unquote(m[2]), "rename")
+    if m := match(r"move (?:the )?(?:branch|node) (.+?) (?:under|below|beneath) (.+)"):
+        return Command("branch", unquote(m[1]), unquote(m[2]), "move")
+    if m := match(r"(?:remove|delete) (?:the )?(?:branch|node) (.+)"):
+        return Command("branch", unquote(m[1]), arg="remove")
     if m := match(r"(?:(?:draw|make|show|create) (?:a )?)?(?:checklist|to-do list|todo list)(?: of)?[ :]+(.+)"):
         return Command("checklist", text=m[1])
     if m := match(r"(?:check off|tick off|mark done) (.+)"):
