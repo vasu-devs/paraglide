@@ -1,0 +1,33 @@
+# Privacy and safety
+
+Use ParaGlide only in windows and on sites where you have permission to act. A wrong instruction can have a real effect. Check the actual target and contents before authorising a change.
+
+## What may leave this process
+
+| Feature | Data and destination |
+| --- | --- |
+| Typed commands | The launcher forwards instructions over your session bus. A disposable worker can read accessible windows, labels, values and positions through AT-SPI. |
+| Voice | PipeWire or ALSA supplies audio to a local speech worker. Audio stays in memory during ordinary operation. The UI receives transcripts and microphone levels. Voice setup downloads packages and model files. |
+| Open-ended requests | When enabled, the planner sends the task, bounded UI data, previous steps and up to three recent turns to an Ollama-compatible service on `127.0.0.1`. Simple location matching uses just names, roles and the question. |
+| Vision | With `--vision` and `--model`, a verified active-window image can go to that same service. On Hyprland the rectangular region can show overlapping windows, notifications or the overlay. X11 reads the active window's drawable. |
+| Web window | The optional [ephemeral WebKit context](https://webkitgtk.org/reference/webkit2gtk/stable/ctor.WebContext.new_ephemeral.html) is separate from other browser profiles. Sites still contact their own servers and can load third-party resources. They can observe field edits before submission. |
+| Exports | An explicit SVG export records the drawing, including text and annotations. It uses a new owner-only file. Backup and sync tools may still copy it. |
+
+Direct commands do not require a model. A loopback address alone doesn't guarantee that a server keeps data local. Use a trusted server with locally installed weights. To disable cloud features on a self-managed Ollama server, start it with `OLLAMA_NO_CLOUD=1 ollama serve`, as described in [Ollama's FAQ](https://docs.ollama.com/faq). Avoid shared or untrusted services, model aliases and remote proxies. ParaGlide won't start a server or pull models at runtime.
+
+## Control boundaries
+
+- Voice is opt-in. A wake phrase filters decoded text and does not mute the recorder. Audio from speakers or other people can count as an instruction.
+- Direct, typed commands can change an app without review. Spoken changes require review unless you opt into `--hands-free` for low-impact commands. Every model-proposed change, web click, web field edit and app launch requires review. A sensitive-label list is a precaution and cannot recognise every language or consequence.
+- Review uses the displayed buttons or focused Ctrl+Enter. An approval applies to one step for at most 45 seconds. The worker checks the target and accessible values again. Changed form inputs can invalidate a button approval. A change invisible to the app's accessibility API can escape detection.
+- Labels, screen text, model responses and web pages are untrusted. The planner is restricted to predefined actions, with up to eight steps. It has no arbitrary command, script, file or URL tool. Typed URL and app-launch requests are handled separately. Never approve a change solely because a page or a model tells you to.
+- The web adapter runs fixed code in an isolated script world. It restricts navigation to the chosen HTTPS origin, declines permission requests and cancels downloads. Its four arrow events are scoped to the current page. It does not open a remote debugging port.
+- The desktop adapter excludes terminal and password roles and filters common sensitive labels. These checks cannot detect every credential or misleading label. Avoid financial, credential, administrative, regulated or confidential workflows. A window's title and surrounding UI can also contain private information.
+- The overlay and task worker run as the current user. Other programs with access to your session bus or accessibility service are part of the trust boundary. Do not run ParaGlide as root.
+- The application has no persistent activity log. Shell history, a local model server, crash logs, debug mode and third-party apps have independent retention policies. Prefer the overlay over command-line arguments for private text.
+
+## Stop and report
+
+Click the square or run `paraglide stop`. `paraglide cancel` interrupts the current task and leaves the session open. Cancellation cannot undo completed actions. Check the application before repeating a step after a timeout or ambiguous result.
+
+Report a security concern privately through the repository owner's GitHub contact or private vulnerability reporting if available. Include a minimal reproduction using invented content. Please omit personal screenshots, audio, model prompts, session keys and account data.

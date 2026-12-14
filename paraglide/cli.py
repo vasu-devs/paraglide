@@ -1,0 +1,176 @@
+"""CLI and single-instance session management via the user's session bus."""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import os
+import shutil
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+from . import __version__
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="paraglide", description="Voice, text and screen annotations for Linux.")
+    p.add_argument("--version", action="version", version=f"ParaGlide {__version__}")
+    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "stop", "cancel", "ask", "doctor"),
+                   default="start", help="Start or control the current session.")
+    p.add_argument("instruction", nargs="*", help="Text for ask. Quote as a single argument.")
+    p.add_argument("--listen", action="store_true", help="Start with the microphone on.")
+    p.add_argument("--target", help="Pin an accessible app or window by name.")
+    p.add_argument("--web", metavar="HTTPS_URL", help="Work only in a separate, ephemeral WebKit window.")
+    p.add_argument("--monitor", type=int, help="Monitor index, starting at zero.")
+    p.add_argument("--compact", action="store_true", help="Use a standalone window instead of a transparent overlay.")
+    p.add_argument("--export-dir", default=str(Path.home() / "Documents/ParaGlide"))
+    p.add_argument("--model", default=os.getenv("PARAGLIDE_MODEL", ""),
+                   help="Enable a locally installed Ollama model for open-ended requests.")
+    p.add_argument("--port", type=int, default=11434, help="Ollama loopback port.")
+    p.add_argument("--vision", action="store_true",
+                   help="Include active-window pixels in local model requests. Requires --model.")
+    p.add_argument("--speech-model", default=os.getenv("PARAGLIDE_SPEECH_MODEL", "base.en"))
+    p.add_argument("--language", default="en", help="Whisper language code. Use an empty string for auto.")
+    p.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    p.add_argument("--pause", type=int, default=288, metavar="MS", help="Silence before a new utterance, 160–2000.")
+    p.add_argument("--beam", type=int, default=3, choices=range(1,9), help="Whisper decoding beam size.")
+    p.add_argument("--threads", type=int, default=2, choices=range(1,9), help="CPU threads for the speech decoder.")
+    p.add_argument("--wake", default="", metavar="PHRASE", help="Only accept voice instructions prefixed by PHRASE.")
+    p.add_argument("--hands-free", action="store_true", help="Skip review of low-impact, directly spoken commands.")
+    p.add_argument("--check-voice", action="store_true", help="With doctor, load the configured speech model offline.")
+    return p
+
+
+def parse_args(argv):
+    p = parser()
+    args = p.parse_args(argv)
+    if args.action == "ask" and not args.instruction:
+        p.error("ask requires an instruction")
+    if args.action != "ask" and args.instruction:
+        p.error("put the instruction after ask")
+    if not 160 <= args.pause <= 2000 or not 1 <= args.port <= 65535:
+        p.error("check the pause duration and port")
+    if args.vision and not args.model:
+        p.error("--vision requires --model")
+    if args.web:
+        if args.target or args.vision:
+            p.error("--web uses its own page. Omit --vision and --target.")
+        from .web import origin, Problem
+        try:
+            origin(args.web)
+        except Problem as exc:
+            p.error(str(exc))
+    if args.action == "listen":
+        args.listen = True
+    return args
+
+
+def doctor(config):
+    print(f"ParaGlide {__version__} · {sys.executable}")
+    good = True
+    for name in ("gi", "cairo"):
+        have = importlib.util.find_spec(name) is not None
+        good &= have
+        print(f"{name:<19} {'available' if have else 'missing'}")
+    if not good:
+        print("Use /usr/bin/python3 and the system GTK packages. See README.md.")
+        return 1
+    import gi
+    for name, version in (("Gtk","3.0"), ("Atspi","2.0"), ("PangoCairo","1.0"),
+                          ("GtkLayerShell","0.1"), ("WebKit2", "4.1")):
+        try:
+            gi.require_version(name, version)
+            info = "available"
+        except ValueError:
+            info = "missing"
+            if name != "GtkLayerShell" and (name != "WebKit2" or config.web):
+                good = False
+        print(f"{name:<19} {info}")
+    display = os.getenv("WAYLAND_DISPLAY") or os.getenv("DISPLAY") or os.getenv("BROADWAY_DISPLAY")
+    print(f"{'Display':<19} {display or 'none in this shell'}")
+    print(f"{'Session bus':<19} {'configured' if os.getenv('DBUS_SESSION_BUS_ADDRESS') else 'not set'}")
+    print(f"{'Microphone':<19} {shutil.which('pw-record') or shutil.which('arecord') or 'recorder missing'}")
+    from .session import voice_argv, speech_python
+    print(f"{'Voice Python':<19} {speech_python()}")
+    print(f"{'Local planner':<19} {config.model or 'off'}")
+    print(f"{'Window capture':<19} {'opted in' if config.vision else 'off'}")
+    if config.check_voice:
+        result = subprocess.run([*voice_argv(config), "--load-only"], timeout=90,
+                                env={**os.environ, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"})
+        good &= not result.returncode
+    return 0 if good else 1
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    args = parse_args(argv)
+    if args.action == "doctor":
+        return doctor(args)
+    try:
+        import gi
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gio, GLib, Gtk
+        from .ui import Overlay
+    except (ImportError, ValueError) as exc:
+        print(f"Can't load the native interface ({exc}). See the Linux dependencies in README.md.", file=sys.stderr)
+        return 1
+    if not Gtk.init_check()[0]:
+        print("Run ParaGlide from a Linux graphical session.", file=sys.stderr)
+        return 1
+    GLib.set_prgname("paraglide")
+    GLib.set_application_name("ParaGlide")
+    app = Gtk.Application(application_id="io.github.vasu_devs.ParaGlide",
+                          flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
+    active = None
+
+    def handle(_app, request):
+        nonlocal active
+        args_in = request.get_arguments()
+        if len(args_in) != 4:
+            return 2
+        action = args_in[1]
+        if active:
+            if args_in[3] and action not in ("stop", "cancel", "toggle"):
+                message = "A session is running. Stop it before changing launch options.\n"
+                if hasattr(request, "printerr_literal"):
+                    request.printerr_literal(message)
+                else:
+                    sys.stderr.write(message)
+                return 2
+            session = active.session
+            if action in ("stop", "toggle"):
+                session.stop()
+            elif action == "cancel":
+                session.interrupt()
+                session.note("Stopped.", 1.5)
+            elif action == "ask":
+                session.submit(args_in[2])
+            elif action == "listen":
+                active.toggle_voice()
+            else:
+                session.editor = True
+                active.refresh()
+        elif action not in ("stop", "cancel"):
+            try:
+                active = Overlay(app, args)
+            except (ValueError, RuntimeError, ImportError) as exc:
+                print(exc, file=sys.stderr)
+                return 1
+            if args.listen:
+                active.session.enable_voice()
+            if action == "ask":
+                active.session.submit(args_in[2])
+        return 0
+
+    def stop():
+        if active and not active.session.closed:
+            active.session.stop()
+        app.quit()
+        return False
+
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        GLib.unix_signal_add(GLib.PRIORITY_HIGH, signum, stop)
+    app.connect("command-line", handle)
+    new_options = "options" if any(arg.startswith("--") for arg in argv) else ""
+    return app.run(["paraglide", args.action, " ".join(args.instruction), new_options])

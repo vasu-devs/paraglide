@@ -1,0 +1,442 @@
+"""Event-driven session. All UI state lives on the GTK main thread."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from collections import deque
+from dataclasses import asdict
+from pathlib import Path
+
+from gi.repository import GLib
+
+from .controls import short
+from .intent import LOCAL, Command, Problem, sequence, spoken
+from .scene import Mark, Scene, State
+
+ROOT = Path(__file__).resolve().parent.parent
+TASK_BOOT = (
+    "import sys;sys.path.insert(0,sys.argv[1]);"
+    "from paraglide.task import main;raise SystemExit(main())"
+)
+
+
+def speech_python():
+    env = Path(os.environ.get("PARAGLIDE_VOICE_ENV", ROOT / ".venv-voice"))
+    return str(env / "bin/python") if (env / "bin/python").is_file() else sys.executable
+
+
+def voice_argv(config):
+    return [speech_python(), "-I", str(ROOT / "paraglide/speech.py"),
+            "--model", config.speech_model, "--language", config.language,
+            "--device", config.device, "--pause", str(config.pause), "--beam", str(config.beam),
+            "--threads", str(config.threads)]
+
+
+class Worker:
+    """A child with a JSON-lines pipe. Late events cannot affect a new turn."""
+    def __init__(self, argv, callback, voice=False):
+        self.callback = callback
+        self.closed = False
+        self.cancellable = None
+        self.voice = voice
+        self.process = subprocess.Popen(
+            argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf8",
+            start_new_session=True, bufsize=1,
+            env={**os.environ, "OMP_NUM_THREADS": "2", "OPENBLAS_NUM_THREADS": "1"},
+        )
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
+
+    def _read(self):
+        p = self.process
+        try:
+            for line in p.stdout:
+                if self.closed:
+                    break
+                try:
+                    event = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and "event" in event:
+                    GLib.idle_add(self._deliver, event)
+        finally:
+            p.stdout.close()
+            code = p.wait()
+            GLib.idle_add(self._deliver, {"event": "exit", "code": code})
+
+    def _deliver(self, event):
+        if not self.closed:
+            self.callback(self, event)
+        return False
+
+    def send(self, line):
+        try:
+            self.process.stdin.write(line + "\n")
+            self.process.stdin.flush()
+        except (OSError, ValueError):
+            raise Problem("That step has expired. Please try again.") from None
+
+    def close(self, wait=False):
+        self.closed = True
+        if self.cancellable:
+            self.cancellable.cancel()
+        p = self.process
+        if not p.stdin.closed:
+            try:
+                p.stdin.close()
+            except OSError:
+                pass
+        if p.poll() is None:
+            try:
+                # Voice owns a recorder in its private process group. For task
+                # workers, leave any user-approved GUI applications alone.
+                if self.voice:
+                    os.killpg(p.pid, signal.SIGTERM)
+                else:
+                    p.terminate()
+            except ProcessLookupError:
+                pass
+        if wait:
+            try:
+                p.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                if self.voice:
+                    try:
+                        os.killpg(p.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                else:
+                    p.kill()
+                p.wait(timeout=1)
+
+
+class Session:
+    def __init__(self, config, refresh, quit_app):
+        self.config, self.refresh, self.quit_app = config, refresh, quit_app
+        self.scene = Scene()
+        self.target = config.target
+        self.numbers = {}
+        self.screen = [0, 0, 1024, 768]
+        self.worker = self.voice = None
+        self.web = None
+        self.closed = False
+        self.listening = False
+        self.speaking = False
+        self.decoding = False
+        self.level = 0.
+        self.editor = not config.listen
+        self.status = ""
+        self.notice = ""
+        self.review = ""
+        self.aim = None
+        self.context = deque(maxlen=3)
+        self.pending = deque()
+        self.pace = .18
+        self.turn = ""
+        self.source = "text"
+        self.last_escape = -10.
+        self._timer = None
+        self._aim_timer = None
+        self._notice_timer = None
+        self._speech_cutoff = 0.
+        self._escape_timer = None
+
+    def caption(self):
+        if self.review:
+            return "Review"
+        if self.status:
+            return self.status
+        if self.scene.state.mapping:
+            return "Live map"
+        if self.voice:
+            if not self.listening:
+                return "Starting…"
+            if self.decoding and not self.speaking:
+                return "Decoding…"
+            return "Listening"
+        return "ParaGlide" if self.editor else "Type a task"
+
+    def note(self, text, seconds=5):
+        self.notice = text
+        if self._notice_timer:
+            GLib.source_remove(self._notice_timer)
+            self._notice_timer = None
+        if text and seconds:
+            def dismiss():
+                self.notice = ""
+                self._notice_timer = None
+                self.refresh()
+                return False
+            self._notice_timer = GLib.timeout_add(round(seconds*1000), dismiss)
+        self.refresh()
+
+    def cancel(self, closing=False):
+        self.pending.clear()
+        self.review = self.status = ""
+        self.aim = None
+        if self._timer:
+            GLib.source_remove(self._timer)
+            self._timer = None
+        if self.worker:
+            self.worker.close(wait=closing)
+            self.worker = None
+        self.refresh()
+
+    def stop(self):
+        self.closed = True
+        if self._escape_timer:
+            GLib.source_remove(self._escape_timer)
+            self._escape_timer = None
+        self.cancel(closing=True)
+        self.disable_voice(wait=True)
+        self.context.clear()
+        self.numbers.clear()
+        self.scene = Scene()
+        self.quit_app()
+
+    def escape(self):
+        now = time.monotonic()
+        if now-self.last_escape < .65:
+            self.stop()
+            return
+        self.last_escape = now
+        if self._escape_timer:
+            GLib.source_remove(self._escape_timer)
+        def release():
+            self._escape_timer = None
+            self.refresh()
+            return False
+        # Let an already-focused overlay receive the second Esc before it
+        # gives keyboard input back. Never request exclusive focus.
+        self._escape_timer = GLib.timeout_add(655, release)
+        self.editor = False
+        self.interrupt()
+        self.note("Stopped. Esc again to exit.", 1.2)
+
+    @property
+    def keyboard(self):
+        return bool(self.editor or self.review or self._escape_timer)
+
+    def interrupt(self):
+        self._speech_cutoff = time.monotonic()
+        if self.scene.state.mapping:
+            self.scene.do(Command("map_end"))
+        self.cancel()
+
+    def submit(self, text, source="text"):
+        try:
+            steps = spoken(text, self.config.wake) if source == "speech" else sequence(text)
+            if not steps:
+                return
+            if source == "speech" and self.review and steps[0].op not in ("stop", "quit"):
+                return  # a microphone transcript is never consent
+            if self.scene.state.mapping and steps[0].op not in {"stop", "quit"}:
+                if len(steps) != 1 or steps[0].op not in {
+                    "branch", "clear", "undo", "map_start", "map_end", "export"
+                }:
+                    # Live diagrams are local and isolated. Neither ambient
+                    # speech nor typed notes can drive another application.
+                    self.scene.listen_to_map(steps[0].text if steps[0].op == "ask" else text)
+                    self.editor = False
+                    self.refresh()
+                    return
+            if source == "speech" and steps[0].op == "ask" and not self.config.model:
+                if self.scene.state == State():
+                    self.note("I didn't catch a command. Try “help”.", 2)
+                return
+            if steps[0].op == "quit":
+                self.stop()
+                return
+            if steps[0].op == "stop":
+                self.interrupt()
+                self.note("Stopped.", 1.5)
+                return
+            self.cancel()
+            self.note("")
+            if source == "text":
+                self._speech_cutoff = time.monotonic()
+            self.editor = False
+            self.turn, self.source = text, source
+            self.pending.extend(steps)
+            self.next()
+        except Problem as exc:
+            self.note(str(exc))
+
+    def next(self):
+        if self.closed or self.worker or not self.pending:
+            self.refresh()
+            return
+        cmd = self.pending.popleft()
+        try:
+            if cmd.op in LOCAL:
+                if cmd.op == "export":
+                    self.export()
+                elif cmd.op in {"faster", "slower"}:
+                    self.pace = .05 if cmd.op == "faster" else .65
+                    self.note("Quick steps" if cmd.op == "faster" else "Slower steps", 1.6)
+                else:
+                    self.scene.do(cmd)
+                    if cmd.op == "clear":
+                        self.numbers = {}
+                    if cmd.op == "apply":
+                        self._schedule(self._advance, .58)
+                        self.refresh()
+                        return
+                self.refresh()
+                if self.pending:
+                    self._schedule(self.next, self.pace)
+                return
+            group = [cmd]
+            while self.pending and self.pending[0].op not in LOCAL:
+                group.append(self.pending.popleft())
+            opts = dict(target=self.target, numbers=self.numbers, screen=self.screen, web=bool(self.web),
+                        model=self.config.model, port=self.config.port, vision=self.config.vision,
+                        context=list(self.context), source=self.source,
+                        instruction=self.turn if len(group) == 1 and not self.pending else "",
+                        pace=self.pace, hands_free=self.config.hands_free)
+            self.status = "Watching" if cmd.op == "watch" else "Working"
+            self.worker = Worker([sys.executable, "-I", "-c", TASK_BOOT, str(ROOT)], self.task_event)
+            self.worker.send(json.dumps({"commands": [asdict(step) for step in group], "options": opts}))
+            self.refresh()
+        except (OSError, Problem) as exc:
+            self.cancel()
+            self.note(str(exc))
+
+    def _schedule(self, func, delay):
+        def run():
+            self._timer = None
+            func()
+            return False
+        self._timer = GLib.timeout_add(round(delay*1000), run)
+
+    def _advance(self):
+        if self.scene.advance() and self.scene.state.progress < 3:
+            self._schedule(self._advance, .58)
+        elif self.pending:
+            self._schedule(self.next, self.pace)
+        self.refresh()
+
+    def task_event(self, worker, event):
+        if self.worker is not worker or self.closed:
+            return
+        kind, text = event["event"], event.get("text", "")
+        if kind == "web" and self.web:
+            self.web.request(worker, event["request"])
+        elif kind == "target":
+            old = self.target
+            self.target = event["target"]
+            if old and self.target != old:
+                self.context.clear()
+                self.numbers = {}
+        elif kind == "numbers":
+            self.numbers = event["value"]
+        elif kind == "say":
+            self.scene.say(text)
+        elif kind == "marks":
+            self.scene.annotate([Mark(**m) for m in event["marks"]], text)
+        elif kind == "aim":
+            self.aim = Mark(**event["mark"])
+            if self._aim_timer:
+                GLib.source_remove(self._aim_timer)
+            def clear():
+                self._aim_timer = None
+                self.aim = None
+                self.refresh()
+                return False
+            self._aim_timer = GLib.timeout_add(630, clear)
+        elif kind == "working":
+            self.status = text
+        elif kind == "acted":
+            self.scene.annotate([], text)
+        elif kind == "review":
+            self.review = text
+            self.editor = False
+        elif kind == "finished":
+            self.context.append([short(self.turn, 380), short(self.scene.state.text, 350)])
+            self.status = self.review = ""
+            self.worker = None
+            worker.close()
+            if self.pending:
+                self._schedule(self.next, self.pace)
+        elif kind in {"problem", "exit"}:
+            self.cancel()
+            self.note(text or "The app stopped responding. Try again.", 6)
+        self.refresh()
+
+    def respond(self, yes):
+        if not self.worker or not self.review:
+            return
+        self._speech_cutoff = time.monotonic()
+        self.review = ""
+        if not yes:
+            self.cancel()
+            self.note("Skipped.", 1.5)
+            return
+        try:
+            self.worker.send("approve")
+        except Problem as exc:
+            self.cancel()
+            self.note(str(exc))
+        self.refresh()
+
+    def enable_voice(self):
+        if not self.voice:
+            try:
+                self.voice = Worker(voice_argv(self.config), self.voice_event, voice=True)
+                self.editor = False
+            except OSError:
+                self.note("Voice couldn't start. Try bin/setup-voice.")
+        self.refresh()
+
+    def disable_voice(self, wait=False):
+        if self.voice:
+            self.voice.close(wait=wait)
+            self.voice = None
+        self.listening = self.speaking = self.decoding = False
+        self.level = 0
+        self.refresh()
+
+    def voice_event(self, worker, event):
+        if worker is not self.voice or self.closed:
+            return
+        kind = event["event"]
+        if kind == "listening":
+            self.listening = True
+        elif kind == "start":
+            self.speaking = True
+        elif kind == "end":
+            self.speaking, self.decoding = False, True
+        elif kind == "level":
+            self.level = event["amount"]
+        elif kind == "transcript":
+            self.decoding = False
+            if event.get("recorded_at", time.monotonic()) > self._speech_cutoff:
+                self.submit(event["text"], source="speech")
+        elif kind in {"error", "exit"}:
+            self.disable_voice()
+            self.editor = True
+            self.note(event.get("text", "The microphone stopped."), 7)
+        elif kind in {"skipped", "unclear"}:
+            self.decoding = False
+            self.note("Couldn't hear that clearly.", 2)
+        self.refresh()
+
+    def export(self):
+        from .paint import cairo, paint_scene
+        if self.scene.state == State():
+            raise Problem("Draw something first.")
+        root = Path(self.config.export_dir).expanduser()
+        root.mkdir(parents=True, exist_ok=True)
+        path = root / (dt.datetime.now().strftime("ParaGlide-%Y%m%d-%H%M%S-%f") + ".svg")
+        width, height = self.screen[2:]
+        with path.open("xb") as f:
+            os.fchmod(f.fileno(), 0o600)
+            with cairo.SVGSurface(f, width, height) as surf:
+                paint_scene(cairo.Context(surf), self.scene.state, width, height)
+        self.note("Saved " + str(path))

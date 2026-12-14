@@ -1,0 +1,19 @@
+#!/bin/sh
+# Opt-in only. The main program never downloads a model.
+set -eu
+root="$(dirname "$(dirname "$(readlink -f "$0")")")"
+venv="${PARAGLIDE_VOICE_ENV:-$root/.venv-voice}"
+if ! command -v uv >/dev/null; then
+    echo 'Install uv first. See https://docs.astral.sh/uv/getting-started/installation/' >&2
+    exit 1
+fi
+if [ ! -x "$venv/bin/python" ]; then
+    uv venv --python 3.12 "$venv"
+fi
+uv pip install --python "$venv/bin/python" --only-binary :all: faster-whisper==1.2.1
+"$venv/bin/python" -I - "${1:-base.en}" <<'PY'
+import sys
+from faster_whisper import WhisperModel
+WhisperModel(sys.argv[1], device="cpu", compute_type="int8", cpu_threads=2)
+print("Cached", sys.argv[1], "for offline transcription.")
+PY

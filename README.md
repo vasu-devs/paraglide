@@ -1,5 +1,93 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/icon.svg" width="56" height="56" alt="">
 
 # ParaGlide
 
-Created in [T3 Code](https://t3.codes).
+[![Linux checks](https://github.com/vasu-devs/paraglide/actions/workflows/linux.yml/badge.svg)](https://github.com/vasu-devs/paraglide/actions/workflows/linux.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-19566c)](LICENSE)
+
+Tell a Linux app what to do. Type or speak, see the target on screen, and interrupt with a new instruction. ParaGlide can also draw over your work and save the drawing as an SVG.
+
+<img src="docs/images/railway.png" width="760" alt="ParaGlide's native Linux overlay showing a railway clock and its three checked revisions">
+
+This experimental GTK app is inspired by [the Skydive demo](https://www.youtube.com/watch?v=suIHOhNhgao&t=455s). It is an independent implementation. Direct commands use Linux accessibility, voice uses offline Whisper, and open-ended requests can use a local Ollama model. No account or API key is required.
+
+**[See the demo comparison and test results](docs/evidence.md)** · [Commands](docs/commands.md) · [Privacy and limits](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+
+## Run it
+
+Use Python 3.10 or later with the system GTK bindings. The desktop needs a graphical session and a session bus. On Arch or CachyOS, install the packages you need through your package manager.
+
+~~~sh
+sudo pacman -S --needed python-gobject python-cairo gtk3 gtk-layer-shell at-spi2-core
+~~~
+
+On Ubuntu 24.04 or Debian with GTK 3, use the corresponding system packages.
+
+~~~sh
+sudo apt install python3-gi python3-gi-cairo python3-cairo gir1.2-gtk-3.0 \
+  gir1.2-atspi-2.0 at-spi2-core gir1.2-gtklayershell-0.1
+~~~
+
+Clone the repository and launch it as your regular user.
+
+~~~sh
+git clone https://github.com/vasu-devs/paraglide.git
+cd paraglide
+./bin/paraglide doctor
+./bin/paraglide
+~~~
+
+Click the field, type **Draw a clock**, and press Enter. Click the status pill to type **Show ideas for a Swiss railway clock**, then **Apply those**. The clock keeps time as each change is checked off. **Export SVG** saves the current frame in `~/Documents/ParaGlide`.
+
+To link this checkout into your application menu and `~/.local/bin`, run `./bin/install-desktop`. Keep the checkout in place. `./bin/install-desktop --remove` removes its launcher and menu entry. It doesn't change shortcuts or enable autostart.
+
+## Speak
+
+Use [uv](https://docs.astral.sh/uv/getting-started/installation/) and either `pw-record` from PipeWire or `arecord` from ALSA. The setup step downloads a separate Python environment, [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and the selected model. After setup, transcription works offline.
+
+~~~sh
+./bin/setup-voice base.en
+./bin/paraglide doctor --check-voice
+./bin/paraglide listen
+~~~
+
+Say **Can you hear me?**, **Write that in red**, **Make it way bigger**, then **Get rid of that**. Click the canopy to mute. The square ends the whole session.
+
+<img src="docs/images/bigger.png" width="720" alt="The red, enlarged spoken reply captured from ParaGlide during audio replay">
+
+For a shared room, start with `./bin/paraglide listen --wake Glide`. Say “Glide” before each command. Stop and end-session commands still work without it. A wake phrase filters decoded speech. The recorder stays open until you mute or end the session.
+
+## Work in an app
+
+1. Focus an accessible application and ask **Show controls**. To choose a window by name, use **List windows**, then **Use** followed by the window title.
+2. Try **Circle Subject**, **Set Subject to "Flight plan"**, then **Read Subject**. Control numbers from **Show controls** work too, as in **Click number 7**.
+3. Review any proposed change. **Allow once** applies only the displayed step. A transcript saying “yes” cannot approve it.
+
+ParaGlide uses [AT-SPI](https://gnome.pages.gitlab.gnome.org/at-spi2-core/libatspi/). The application needs to expose accessible labels and actions. Editable fields are read back after a change. Unknown, ambiguous or stale controls can stop a task. There's no global keyboard or mouse injection.
+
+**Web pages.** Install `webkit2gtk-4.1` on Arch or `gir1.2-webkit2-4.1` on Ubuntu. Start a separate session with `./bin/paraglide --web https://example.org/`. Replace the address with a site you trust. It gets its own temporary WebKit profile. Each click or edit requires review. Directions dispatch page-local arrow events on sites that accept them. The page makes normal network requests.
+
+**Open-ended requests.** Run a trusted local [Ollama](https://ollama.com/) server with a locally installed model that supports structured output. Start ParaGlide with `./bin/paraglide --model qwen2.5:3b-instruct`. Try “Point out where the recipient's email address belongs.” Every model-proposed change needs your approval. Active-window images require a separate `--vision` opt-in and a vision-capable model. Read [what gets shared](SECURITY.md) first.
+
+## Stop or steer
+
+Give a new command to interrupt a task. While the overlay has focus, **Esc** cancels and a second **Esc** within 650 ms exits. **Ctrl+M** toggles voice. The launcher can control the running session from a terminal or a compositor shortcut.
+
+~~~sh
+./bin/paraglide ask 'Draw a diagram of Studio with Sound, Picture and Lighting'
+./bin/paraglide ask 'Add Microphone and Mixer under Sound'
+./bin/paraglide cancel
+./bin/paraglide stop
+~~~
+
+Set launch options on the first invocation. Stop the existing session before changing target, model, monitor or web mode. See the [command reference](docs/commands.md) for live maps, shortcuts, vision, supported desktops and troubleshooting.
+
+## Scope
+
+The full overlay targets Wayland compositors with layer-shell and composited X11. Other desktops get a compact window. Screen positioning depends on what the compositor and app expose. Annotations use ParaGlide's own drawing surface. The camera, general autonomous gameplay and native editing of arbitrary design or video projects are outside this release.
+
+This is an early release. Review the target and contents before approving an action. Cancellation can't reverse an action already delivered to another app. See [the evidence](docs/evidence.md) before relying on it for a workflow.
+
+## License
+
+[MIT](LICENSE). Third-party software and downloaded models retain their own licenses. The reference video, its audio, model weights and proprietary Skydive code are excluded.

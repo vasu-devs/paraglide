@@ -1,0 +1,50 @@
+# What was reproduced
+
+The target is the interaction in [the Skydive presentation](https://www.youtube.com/watch?v=suIHOhNhgao&t=455s) and [OpenAI's description](https://openai.com/index/meet-skydive/). ParaGlide uses independent Linux components. The results below concern these specific tasks.
+
+## Proven on a real run
+
+On a CachyOS laptop, three excerpts were played in real time through Silero voice activity detection, offline `base.en` Whisper transcription, the command parser and a live GTK session. The service used one CPU decoder with two threads, int8 computation, beam size 3 and a 288 ms silence threshold. The isolated display used GTK Broadway, with no host input devices or microphone.
+
+| Excerpt | Expected and observed | Evidence from the run |
+| --- | --- | --- |
+| [07:35–07:51](https://www.youtube.com/watch?v=suIHOhNhgao&t=455s) | Reply, recolour, enlarge, clear | Four ordered operations, correct final empty overlay |
+| [08:06–08:19](https://www.youtube.com/watch?v=suIHOhNhgao&t=486s) | Eleven directions | All eleven appeared in the second GTK process's button log, in order |
+| [13:53–14:55](https://www.youtube.com/watch?v=suIHOhNhgao&t=833s) | Draw a clock, request numerals and the current time, suggest changes, apply | Five ordered intents, final railway face and three checked steps on the overlay |
+
+The combined replay matched all 20 expected operations with no dropped utterances. The three median decoder times were 1.32 s, 1.30 s and 1.39 s respectively. Those measurements cover inference only. They exclude speaking time, silence detection, queueing and final app response. Timing varies with hardware and load.
+
+The clock starts with numerals and local time already present. The two refinement commands preserve those properties. Clock styling and the revision checklist use drawing rules. No model was required for these clips.
+
+The tests compare ordered actions, state changes and receipts. Unrecognised comments have no direct action and are excluded from the sequence. The vocabulary and pause threshold were tuned on these excerpts. These results establish regression coverage for these clips only. An earlier two-slot queue dropped directions under load. The decoder now combines short queued directions, limits backlog age and exposes dropped turns to the replay test.
+
+### Captured from the running overlay
+
+<img src="images/reply.png" width="640" alt="Initial white reply in the GTK overlay">
+<img src="images/colour.png" width="640" alt="The reply after the recorded colour instruction">
+<img src="images/bigger.png" width="640" alt="Enlarged red reply from the next turn">
+
+The images show ParaGlide's own transparent GTK surface. The reply images come from paced voice replay. The clock, live diagram, approval and input screenshots in the guide come from the GTK interaction run. The repository contains no video frames or recorded audio.
+
+### Application checks
+
+- **GTK and AT-SPI** · A separate process exposed recipient, subject, message, private and duplicate fields. The run verified Unicode appends, numeric zoom, a toggle, all four directional buttons, control labels and field read-back. A changed field and a changed recipient invalidated pending reviews.
+- **WebKit** · An isolated HTML document without network or submission access received field edits and returned the exact local form values. Cancellation left the receipt unchanged. A changed recipient blocked a pending approval. A separate replay delivered the eleven spoken directions to the page's keyboard handler in the expected order.
+- **Meld** · The desktop adapter located the Folder control in a separately installed GTK application and matched its returned rectangle.
+- **Local inference** · With a private loopback Ollama server and `qwen2.5:3b-instruct`, the assistant located the recipient by meaning. The harness allowed one exact subject edit, read it back and checked the other fields were unchanged.
+- **Drawing and interruption** · A real GTK window rendered the editable clock, checked revisions, updated a diagram from explicit relationships and exported an owner-only SVG. The run interrupted a watch, rejected late results and exercised both review buttons. The input-region assertion and programmatic Esc checks run without physical input.
+- **Packaging** · An isolated home passed install, repeated install, desktop-file validation, a launcher invocation, removal and collision checks. A distinct process forwarded commands over a private D-Bus session and stopped its own instance.
+
+See [the reproduction commands](../CONTRIBUTING.md) and [the current Linux checks](https://github.com/vasu-devs/paraglide/actions/workflows/linux.yml). The hosted workflow does not have the reference audio, personal settings, cached speech weights or a running model server.
+
+## Not proven
+
+| Part of the demonstration | Current boundary |
+| --- | --- |
+| Always-on computer understanding and fast interruption | No continuous desktop video stream or proprietary model. Live microphone quality, room noise, accents, user-specific shortcuts, GPU timing and full end-to-end latency need separate checks. |
+| [Autonomous game play](https://www.youtube.com/watch?v=suIHOhNhgao&t=500s) | Spoken directions were tested against controls and a WebKit keyboard receiver. Autonomous game strategy and compatibility with a particular game are unverified. |
+| [Email](https://www.youtube.com/watch?v=suIHOhNhgao&t=530s) | A local form exercised drafting and review. No Gmail account, external send, automatic recipient selection, rich formatting or delivery was used. |
+| [Live illustration](https://www.youtube.com/watch?v=suIHOhNhgao&t=614s) | The live map handles explicit relationships in the overlay. Free-form meeting interpretation and native Excalidraw collaboration are outside this release. |
+| [Media and camera](https://www.youtube.com/watch?v=suIHOhNhgao&t=705s) | No scene search, camera gesture recognition or live scorekeeping. |
+| [Illustrator](https://www.youtube.com/watch?v=suIHOhNhgao&t=835s) and [video editing](https://www.youtube.com/watch?v=suIHOhNhgao&t=1095s) | The clock and drawings use the overlay and static SVG export. Native design and video project editing weren't tested. |
+| Other desktops and model configurations | The user's live Hyprland session, real multi-monitor alignment, X11 capture, image-based inference, unrelated websites, other accessibility toolkits and arbitrary local models haven't been verified. |

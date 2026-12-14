@@ -1,0 +1,79 @@
+#!/usr/bin/python3 -I
+"""Link this checkout into the current user's application menu and PATH."""
+import argparse
+import os
+from pathlib import Path
+import sys
+
+
+def quoted(value):
+    # Escape once for Exec's quoting and once for the key-file string.
+    value = str(value).replace("%", "%%")
+    for c in ('\\', '"', '$', chr(96)):
+        value = value.replace(c, "\\" + c)
+    return '"' + value.replace("\\", "\\\\") + '"'
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--remove", action="store_true", help="Remove only the two links belonging to this checkout.")
+    options = cli.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    if any(ord(c) < 32 for c in str(root)):
+        cli.error("Use a directory without control characters.")
+    data = Path(os.getenv("XDG_DATA_HOME") or Path.home()/".local/share")
+    if not data.is_absolute():
+        cli.error("XDG_DATA_HOME must be absolute.")
+    launcher = Path.home()/".local/bin/paraglide"
+    entry = data/"applications/io.github.vasu_devs.ParaGlide.desktop"
+    program = root/"bin/paraglide"
+    icon = str(root/"assets/icon.svg").replace("\\", "\\\\")
+    contents = f"""[Desktop Entry]
+Type=Application
+Name=ParaGlide
+Comment=Give a Linux app a spoken or typed instruction
+Exec={quoted(program)} toggle
+Icon={icon}
+Terminal=false
+StartupNotify=false
+Categories=Utility;Accessibility;
+Actions=Listen;Stop;
+
+[Desktop Action Listen]
+Name=Toggle voice
+Exec={quoted(program)} listen
+
+[Desktop Action Stop]
+Name=End session
+Exec={quoted(program)} stop
+"""
+    linked = launcher.is_symlink() and launcher.readlink() == program
+    installed = entry.is_file() and not entry.is_symlink() and entry.read_text() == contents
+    if options.remove:
+        if linked:
+            launcher.unlink()
+            print("Removed", launcher)
+        if installed:
+            entry.unlink()
+            print("Removed", entry)
+        return
+    for path, owned in ((launcher, linked), (entry, installed)):
+        if (path.exists() or path.is_symlink()) and not owned:
+            cli.error(f"Leaving an existing file untouched at {path}")
+    launcher.parent.mkdir(parents=True, exist_ok=True)
+    entry.parent.mkdir(parents=True, exist_ok=True)
+    if not linked:
+        launcher.symlink_to(program)
+    if not installed:
+        with entry.open("x") as f:
+            f.write(contents)
+    print("Launcher", launcher)
+    print("Application menu", entry)
+    print("Keep this folder in place", root)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, UnicodeError) as exc:
+        sys.exit(f"Could not update the menu ({exc}).")

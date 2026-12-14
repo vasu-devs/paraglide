@@ -1,0 +1,118 @@
+# Using ParaGlide
+
+Start `./bin/paraglide` and click the instruction field. If the bar is folded, click the status below the blue canopy. The canopy toggles the microphone and the square ends the session.
+
+<img src="images/ask.png" width="760" alt="The ParaGlide command field, microphone, submit arrow and stop button">
+
+## Working with applications
+
+| Say or type | What happens |
+| --- | --- |
+| List windows | List accessible window titles |
+| Use Draft editor | Pin that window by name, even when you type into the overlay |
+| Use active window | Choose the current application again |
+| Show controls | Label up to 40 visible, actionable controls on this monitor |
+| Circle Send · Point to Subject · Highlight Priority | Locate a control without changing it |
+| Click number 7 · Click #7 | Use a number from the most recent inspection |
+| Click Priority · Set Zoom to 72 | Activate a control or set a numeric value |
+| Set Subject to "We leave at nine" | Replace a field |
+| Type "Hi!" in Message · Append " See you soon." to Message | Replace text or add to the end |
+| Type "A little more" | Append to a focused field, or the only editable field |
+| Make the subject Trip and write, See you tomorrow. | Fill the subject and body as two separate steps |
+| Read Subject · Watch Status | Show a value once or check for changes every half second for about a minute |
+| Scroll down · Scroll up in History | Move a uniquely identifiable vertical scrollbar |
+| Open Calculator · Open https://example.org | Review an application or URL launch |
+| Left · Right · Up · Down | Activate a matching accessible button, or dispatch a page event in web mode |
+
+Choose **Use active window** after switching apps. A pin follows one application window, whose title or document can change. A closed target needs to be selected again. A partial accessibility tree can require numbered choices. Use a short descriptive label when an app offers duplicate names.
+
+You can chain up to twelve steps with “then”. Quote payloads when following them with another command. **Set Subject to "Today" then click Priority** is two operations. An unquoted “then” in dictated text can belong to the message.
+
+The program rechecks a target before acting. The review expires after 45 seconds. Click **Allow once** or press **Ctrl+Enter** while focused. Cancel, change the instruction or press **Esc** to decline. Each reviewed step is independent.
+
+<img src="images/review.png" width="760" alt="One-time approval for the Send button in the local GTK test form">
+
+## Drawing and revision
+
+| Say or type | What happens |
+| --- | --- |
+| Say "Meet here" · Make it bigger · Write that in red | Display and restyle a reply |
+| Make the background white · Make it smaller | Change contrast or size |
+| Draw a clock · Add minute ticks · Add a second hand | Show the current local time |
+| Show ideas for a Swiss railway clock · Apply those | Revise the clock and tick off the changes |
+| Draw a diagram of Server with API, Queue and Database | Make a tree |
+| Add validation and routing under API | Add two children to a named branch |
+| Draw a flowchart of record → transcribe → review | Make a chain |
+| Make a checklist of pack, book and confirm · Check off book | Track short tasks |
+| Label Start at 30 45 · Arrow from 30 48 to 60 70 | Place a label and line using screen percentages |
+| Circle at 60 70 size 12 16 | Set the centre, width and height in percentages |
+| Undo · Clear | Step back through up to 24 overlay states, or clear the drawing |
+| Export SVG | Save the current drawing in `~/Documents/ParaGlide` with owner-only file permissions |
+
+The SVG records one frame, without the desktop or command bar. Text may be represented by glyph paths. Undo applies to this overlay. Other applications have their own undo history.
+
+### Live diagrams
+
+Give one instruction at a time. These phrases work with voice or text.
+
+~~~text
+Start a live diagram of Studio
+The three components are Sound, Picture and Lighting.
+Sound includes the Microphone and the Mixer.
+Finish the diagram
+Export SVG
+~~~
+
+<img src="images/live-map.png" width="760" alt="A Studio diagram with three components and two children under Sound">
+
+Use an existing branch name with “includes”, “depends on”, “contains”, “has”, “consists of” or “branches into”. Try “Under Sound, add Headphones”. Live mode understands explicit relationships, skips unrelated conversation and never calls the planner or controls another app. Finish the diagram or say **Stop** before giving other tasks. Diagrams support 14 short labels over six levels with up to five labels per level.
+
+## Voice and models
+
+`./bin/setup-voice base.en` caches the English model. `./bin/paraglide listen` starts a session with voice on, or toggles voice if a session exists. `--wake Glide` filters incoming instructions. `--hands-free` lets direct, low-impact speech actions such as directional buttons run without review. Leave it off in shared spaces.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `--speech-model` | `base.en` | Use a cached model name or local directory |
+| `--language` | `en` | Whisper language code. Use `--language ''` for detection with multilingual models |
+| `--device` | `cpu` | Use `cuda` only with a compatible GPU and libraries |
+| `--threads` | `2` | Speech CPU threads, from 1 to 8 |
+| `--beam` | `3` | Decoder beam size, from 1 to 8 |
+| `--pause` | `288` | Milliseconds of silence to finish a phrase. Raise it if a sentence splits early |
+| `--model` | off | Enable a trusted loopback Ollama model for indirect requests |
+| `--port` | `11434` | Local Ollama port on IPv4 loopback |
+| `--vision` | off | Include a verified active window image in model requests |
+| `--web` | off | Start one separate WebKit window for an explicit HTTPS site |
+
+For dictation with longer pauses, try `./bin/paraglide listen --pause 650`. The English command grammar still expects English even with multilingual transcription. New phrases can cancel unfinished tasks. The recorder bounds speech turns to about 24 seconds and drops old queued audio under sustained overload.
+
+You can set `PARAGLIDE_VOICE_ENV` for a custom voice environment, `PARAGLIDE_SPEECH_MODEL` for a cached model and `PARAGLIDE_MODEL` to opt into a default planner. Put `--model` on the first launch. ParaGlide neither starts Ollama nor downloads its models. Use a server you control and disable its cloud features before use. See [Ollama's documentation](https://docs.ollama.com/faq) and the [data boundaries](../SECURITY.md).
+
+### Dedicated web window
+
+Run `./bin/paraglide --web https://example.org/` to work in a fresh WebKit session. You supply the site. The assistant can't choose another one. Form changes and clicks require review, including in hands-free mode. Native-looking text inputs, textareas and simple plain content-editable fields can work. Complex rich-text editors, cross-origin frames, protected fields and sites that require trusted physical input may reject operations. No other browser profile is connected. End the session to close the temporary window.
+
+## Desktop and compositor notes
+
+On [layer-shell](https://wmww.github.io/gtk-layer-shell/) v4 or newer, the overlay uses an on-demand keyboard region. Composited X11 uses a shaped, transparent window. Where those features are missing, including stock GNOME Wayland, ParaGlide uses a separate compact window. `--compact` forces that fallback. A compact view cannot line up with other apps on the desktop.
+
+On Hyprland, `hyprctl` supplies the active window's position. `--monitor 0` selects the first GTK monitor. Other Wayland sessions may withhold global coordinates or report offsets, especially with multiple displays. Keep the target on the same monitor. A screen mark is a snapshot of the position when requested. Repeat **Show controls** after scrolling or resizing.
+
+To bind a compositor shortcut yourself, choose an unused combination in your Hyprland config. For example, after installing the launcher you can adapt these two lines.
+
+~~~ini
+bind = SUPER SHIFT, G, exec, ~/.local/bin/paraglide toggle
+bind = SUPER SHIFT, Escape, exec, ~/.local/bin/paraglide stop
+~~~
+
+The app never installs global shortcuts. `cancel` stops the current task while voice can remain active. `stop` closes the session. `toggle` starts a new session or ends the current one. `ask '…'` forwards a command over the session bus.
+
+For optional vision, install Pillow and either `grim` with Hyprland or `python-xlib` with X11. Keep the complete active window on the selected monitor. Missing dependencies, detected private fields, incomplete control trees or mismatched window identities block capture. The window rectangle may still include an overlapping window. Web mode and vision cannot be combined.
+
+## Troubleshooting
+
+- **No controls** · Check `./bin/paraglide doctor`, enable accessibility in the target app and reopen it if necessary. Some canvas, game and terminal surfaces expose no usable controls.
+- **No voice** · Check the selected input in your desktop sound settings and run `./bin/paraglide doctor --check-voice`. Use the same `--speech-model` as at setup.
+- **Wrong display** · Restart with `--monitor N`. Try `--compact` on a compositor without supported layer-shell.
+- **Slow local model** · Start with a smaller model that supports structured output. Direct commands work without a model. A model request can time out before completion.
+- **Changes rejected** · Inspect the app again and try a unique label. If an app didn't return the expected text, verify its contents before repeating the operation.

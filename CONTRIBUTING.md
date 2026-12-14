@@ -1,0 +1,52 @@
+# Contributing
+
+Start with [the interaction design](docs/design.md) and the [privacy boundaries](SECURITY.md). Keep new actions narrow. A model or website must never supply executable code or arbitrary input events.
+
+## Local checks
+
+Use the system Python and GTK packages listed in the [README](README.md). For the integration suite, also install the system tools for D-Bus, GTK 3 Broadway, AT-SPI, WebKitGTK 4.1 and desktop entry validation. The Wayland test additionally needs Sway, swaybg, grim and Pillow. The exact Ubuntu packages and test order are in [the Linux workflow](.github/workflows/linux.yml).
+
+~~~sh
+/usr/bin/python3 tests/install.py
+/usr/bin/python3 tests/headless.py
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/ui.py /tmp/paraglide-frames
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/launch.py
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/web.py
+/usr/bin/python3 tests/headless.py --wayland
+/usr/bin/python3 -m unittest discover -s tests -v
+~~~
+
+Run these in order from the repository root as a normal user. The headless harness creates a temporary home, accessibility service, bus and display. It doesn't attach to the desktop. GTK can report an unavailable systemd service or OpenGL acceleration on Broadway. A test passes only when its assertions pass and the process exits successfully.
+
+The GTK form and WebKit document have no mail transport. Their Send buttons update a local receipt. The UI test activates native widgets programmatically. The Wayland test uses a headless compositor, reads compositor pixels and checks that the fixture keeps focus. No test needs microphone access or global keyboard or pointer injection.
+
+## Optional checks
+
+~~~sh
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/meld.py
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/local_model.py 11434
+~~~
+
+Meld is a separate GTK app. The second check requires a trusted local Ollama server with `qwen2.5:3b-instruct` already installed. It approves only one exact edit on a private GTK form. Model results vary across versions and machines.
+
+To replay the reference, supply a local video you are entitled to use. The tests never fetch the video. The voice environment and cached model must already be available. Install FFmpeg for extraction.
+
+~~~sh
+./bin/setup-voice base.en
+/usr/bin/python3 tests/replay.py /path/to/reference.mp4
+/usr/bin/python3 tests/replay.py /path/to/reference.mp4 --desktop --frames /tmp/paraglide-replay
+/usr/bin/python3 tests/replay.py /path/to/reference.mp4 --web
+~~~
+
+Keep the original broadcast timeline. The first command after setup tests decoding and command order. The second feeds the same audio at its original speed through the GTK session and a real fixture. The third checks the page's received arrow events. See [what the measurements mean](docs/evidence.md).
+
+## How the project fits together
+
+- `cli.py` and `ui.py` own the single-instance launcher and GTK windows. The overlay's input region covers its actual controls.
+- `speech.py` runs in a separate Python environment. A voice activity detector and a bounded decoder queue feed the main session through JSON lines.
+- `intent.py` handles direct phrases and quotes. `scene.py` holds undoable state. `paint.py` draws both the live surface and SVG output.
+- `session.py` owns cancellation, reviews, worker lifetime and recent context. `task.py` runs a short-lived worker for app actions.
+- `controls.py` checks capabilities, ambiguity and consent. `desktop.py` talks to Linux accessibility. `web.py` and `page.js` provide an optional window with a fixed set of page actions.
+- `planner.py` is the only model adapter. The output is validated before any step is considered.
+
+For a change, supply a minimal reproduction, the actual result, the affected desktop and toolkit versions, and what remains unverified. Add a failing test before changing a safety check. Include only your own anonymised screenshots and fixtures. Never commit model weights or parts of the reference video.

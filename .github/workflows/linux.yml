@@ -1,0 +1,40 @@
+name: Linux
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install system GTK and isolated display tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            python3-gi python3-gi-cairo python3-cairo python3-pil \
+            gir1.2-gtk-3.0 gir1.2-atspi-2.0 gir1.2-gtklayershell-0.1 \
+            at-spi2-core libgtk-3-bin libglib2.0-bin dbus-x11 \
+            gir1.2-webkit2-4.1 fonts-dejavu-core sway swaybg grim desktop-file-utils
+          ./bin/paraglide doctor
+          /usr/bin/python3 tests/install.py
+      - name: Render on a headless Wayland compositor
+        run: /usr/bin/python3 tests/headless.py --wayland
+      - name: Inspect and edit a separate GTK application
+        run: /usr/bin/python3 tests/headless.py
+      - name: Exercise a disconnected WebKit page
+        run: /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/web.py
+      - name: Check the real overlay and launcher
+        run: |
+          /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/ui.py "$RUNNER_TEMP/frames"
+          /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/launch.py
+      - name: Check command and safety contracts
+        run: /usr/bin/python3 -m unittest discover -s tests -v

@@ -1,0 +1,281 @@
+"""Offline speech worker. Only this process needs the optional voice environment.
+
+Input is 16 kHz mono PCM. Silero detects utterance boundaries continuously on
+one thread. The bounded decoder queue never replays minutes of old commands.
+Audio stays in RAM and goes away with the worker.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import queue
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import wave
+from collections import deque
+from contextlib import contextmanager
+
+RATE = 16000
+FRAME = 512
+FRAME_MS = FRAME * 1000 // RATE
+PRINT_LOCK = threading.Lock()
+MAX_QUEUE_AGE = 3.0
+
+
+def emit(event, **data):
+    with PRINT_LOCK:
+        print(json.dumps({"event": event, **data}, ensure_ascii=False), flush=True)
+
+
+class Gate:
+    """Speech onset hysteresis with a pre-roll for clipped initial consonants."""
+
+    def __init__(self, pause_ms=288):
+        self.quiet_limit = math.ceil(pause_ms / FRAME_MS)
+        self.pre = deque(maxlen=8)
+        self.frames = []
+        self.onset = self.quiet = 0
+
+    def feed(self, frame, probability):
+        if not self.frames:
+            self.pre.append(frame)
+            self.onset = self.onset + 1 if probability >= .54 else 0
+            if self.onset >= 2:
+                self.frames = list(self.pre)
+                self.pre.clear()
+                return "start", None
+        else:
+            self.frames.append(frame)
+            self.quiet = self.quiet + 1 if probability < .35 else 0
+            if self.quiet >= self.quiet_limit or len(self.frames) >= 24 * RATE // FRAME:
+                return "end", self.finish()
+        return None, None
+
+    def finish(self):
+        frames = self.frames
+        self.frames = []
+        self.onset = self.quiet = 0
+        return frames or None
+
+
+def probabilities(stream):
+    # faster-whisper 1.2.1 bundles Silero v6. Keep state between 32 ms blocks.
+    import numpy as np
+    from faster_whisper.vad import get_vad_model
+    session = get_vad_model().session
+    h = np.zeros((1, 1, 128), dtype="float32")
+    c = np.zeros_like(h)
+    context = np.zeros(64, dtype="float32")
+    while raw := stream(FRAME):
+        frame = np.frombuffer(raw.ljust(FRAME*2, b"\0"), dtype="<i2").astype("float32") / 32768
+        data = np.concatenate((context, frame))[None, :]
+        prob, h, c = session.run(None, {"input": data, "h": h, "c": c})
+        context = frame[-64:]
+        yield frame, float(prob.item())
+
+
+@contextmanager
+def source(wav_path):
+    if wav_path:
+        with wave.open(wav_path, "rb") as f:
+            if (f.getframerate(), f.getsampwidth(), f.getnchannels()) != (RATE, 2, 1):
+                raise ValueError("Use a mono, 16 kHz, 16-bit PCM WAV.")
+            yield f.readframes
+        return
+    if shutil.which("pw-record"):
+        argv = ["pw-record", "--raw", "--format=s16", "--rate=16000", "--channels=1", "-"]
+    elif shutil.which("arecord"):
+        argv = ["arecord", "-q", "-t", "raw", "-f", "S16_LE", "-r", "16000", "-c", "1", "-"]
+    else:
+        raise ValueError("Install PipeWire's pw-record or ALSA's arecord.")
+    recorder = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        yield lambda size: recorder.stdout.read(size*2)
+    finally:
+        recorder.stdout.close()
+        if recorder.poll() is None:
+            recorder.terminate()
+            try:
+                recorder.wait(.7)
+            except subprocess.TimeoutExpired:
+                recorder.kill()
+                recorder.wait()
+
+
+def transcribe(model, audio, args):
+    import numpy as np
+    samples = np.concatenate(audio)
+    start = time.monotonic()
+    segments, _ = model.transcribe(
+        samples, beam_size=args.beam, language=args.language or None,
+        temperature=0, condition_on_previous_text=False, without_timestamps=True,
+        no_speech_threshold=.55, suppress_blank=True, max_new_tokens=224,
+    )
+    valid = [s for s in segments if s.avg_logprob > -1.05 and s.no_speech_prob < .62]
+    text = " ".join(s.text.strip() for s in valid).strip()
+    return text, round((time.monotonic()-start)*1000)
+
+
+def directions(text):
+    """Only consecutive arrow words qualify for low-latency batching."""
+    words = [t for t in re.split(r"[\s,.!?;]+", text.casefold()) if t]
+    if words and words[-1] in {"okay", "thanks", "please"}:
+        words.pop()
+    return len(words) if words and all(x in {"left", "right", "up", "down"} for x in words) else 0
+
+
+def decode_queue(pending, model, args):
+    # Whisper charges almost the same encoder time for one word as for two.
+    # If directions are arriving faster than we decode them, join only two
+    # already-queued, short utterances. Never wait for a second utterance.
+    # Reject a combined decode unless it accounts for both moves. In
+    # particular, a new task or a stop must keep its own boundary.
+    live = not args.wav or args.realtime
+    navigating = False
+    held = None
+    while True:
+        item = held if held is not None else pending.get()
+        held = None
+        if item is None:
+            return
+        frames, onset, queued_at = item
+        if live and time.monotonic() - queued_at > MAX_QUEUE_AGE:
+            emit("skipped")
+            navigating = False
+            continue
+        if live and navigating and len(frames)*FRAME_MS <= 1250:
+            try:
+                held = pending.get_nowait()
+            except queue.Empty:
+                pass
+            else:
+                if held is None:
+                    text, elapsed = transcribe(model, frames, args)
+                    publish(text, onset, elapsed)
+                    return
+                if held[1]-onset < 1.6 and len(held[0])*FRAME_MS <= 1250:
+                    text, elapsed = transcribe(model, frames+held[0], args)
+                    if directions(text) == 2:
+                        publish(text, onset, elapsed)
+                        held = None
+                        continue
+        text, elapsed = transcribe(model, frames, args)
+        navigating = bool(directions(text))
+        publish(text, onset, elapsed)
+
+
+def publish(text, onset, elapsed):
+    if text:
+        emit("transcript", text=text, recorded_at=onset, elapsed_ms=elapsed)
+    else:
+        emit("unclear")
+
+
+def run(args):
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    try:
+        from faster_whisper import WhisperModel
+        import onnxruntime
+        onnxruntime.disable_telemetry_events()
+        import numpy as np
+    except ImportError:
+        raise ValueError("Voice needs an offline model. Run bin/setup-voice first.") from None
+    try:
+        model = WhisperModel(args.model, device=args.device, compute_type="int8" if args.device == "cpu" else "float16",
+                             cpu_threads=args.threads, num_workers=1, local_files_only=True)
+    except Exception:
+        raise ValueError(f"Can't load {args.model} offline. Run bin/setup-voice {args.model}.") from None
+    if args.load_only:
+        emit("available")
+        return
+    # Two pairs absorb short bursts. A separate age limit prevents an
+    # overloaded decoder from executing an old backlog of instructions.
+    pending = queue.Queue(maxsize=4)
+    gate = Gate(args.pause)
+    failed = threading.Event()
+
+    def decoder():
+        try:
+            decode_queue(pending, model, args)
+        except Exception:
+            failed.set()
+            emit("error", text="Voice decoding failed. Check the speech model and device.")
+
+    thread = threading.Thread(target=decoder, name="whisper", daemon=True)
+    thread.start()
+
+    def enqueue(frames, onset):
+        if frames and not failed.is_set():
+            if (not args.wav or args.realtime) and pending.full():
+                try:
+                    pending.get_nowait()
+                    emit("skipped")
+                except queue.Empty:
+                    pass
+            while not failed.is_set():
+                try:
+                    pending.put((frames, onset, time.monotonic()), timeout=.2)
+                    break
+                except queue.Full:
+                    pass
+
+    with source(args.wav) as stream:
+        emit("listening")
+        onset = start = time.monotonic()
+        for i, (frame, probability) in enumerate(probabilities(stream)):
+            if failed.is_set():
+                return
+            if args.wav and args.realtime:
+                time.sleep(max(0, (i+1)*FRAME/RATE - (time.monotonic()-start)))
+            event, samples = gate.feed(frame, probability)
+            if event == "start":
+                onset = time.monotonic()
+            if event:
+                emit(event)
+            if samples:
+                enqueue(samples, onset)
+            if i % 3 == 0 and (not args.wav or args.realtime):
+                emit("level", amount=round(min(1, np.sqrt(np.mean(frame**2)).item()*12), 3))
+        enqueue(gate.finish(), onset)
+    if not args.wav:
+        raise ValueError("Microphone stopped. Check the input device and permissions.")
+    while not failed.is_set():
+        try:
+            pending.put(None, timeout=.2)
+            thread.join()
+            break
+        except queue.Full:
+            pass
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", default="base.en")
+    parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    parser.add_argument("--language", default="en")
+    parser.add_argument("--pause", type=int, default=288, choices=range(160, 2001), metavar="MS")
+    parser.add_argument("--beam", type=int, default=3, choices=range(1, 9))
+    parser.add_argument("--threads", type=int, default=2, choices=range(1, 9))
+    parser.add_argument("--wav")
+    parser.add_argument("--realtime", action="store_true", help="Pace a WAV like microphone audio.")
+    parser.add_argument("--load-only", action="store_true")
+    try:
+        run(parser.parse_args())
+    except (ValueError, OSError, wave.Error) as exc:
+        emit("error", text=str(exc))
+        return 1
+    except Exception:
+        emit("error", text="Voice backend unavailable. Check bin/setup-voice and the selected model.")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
