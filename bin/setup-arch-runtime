@@ -1,0 +1,169 @@
+#!/usr/bin/python3 -I
+"""Optional app-local helpers for x86-64 Arch Linux. No root or package hooks."""
+import argparse
+import base64
+import hashlib
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]/".paraglide"
+DB = Path("/var/lib/pacman/sync/extra.db")
+KEYS = Path("/usr/share/pacman/keyrings")
+MIRRORS = ["https://geo.mirror.pkgbuild.com/extra/os/x86_64/",
+           "https://archive.archlinux.org/packages/"]
+CONTROL = ["xorg-server-xvfb", "openbox"]
+OCR = ["tesseract", "leptonica", "tesseract-data-eng"]
+
+
+def info(name):
+    files = subprocess.check_output(["bsdtar", "-tf", DB], text=True)
+    metadata = [f for f in files.splitlines() if re.fullmatch(re.escape(name)+r"-\d[^/]+/desc", f)]
+    if len(metadata) != 1:
+        raise ValueError(f"Missing or ambiguous package metadata for {name}.")
+    text = subprocess.check_output(["bsdtar", "-xOf", DB, metadata[0]], text=True)
+    fields = dict((key.strip("%"), value) for part in text.strip().split("\n\n")
+                  if "\n" in part for key, value in [part.split("\n", 1)])
+    filename = fields["FILENAME"]
+    if fields["NAME"] != name or not re.fullmatch(
+            re.escape(name)+r"-[0-9A-Za-z._+~:-]+-(?:any|x86_64)\.pkg\.tar\.zst", filename):
+        raise ValueError("Unexpected package name.")
+    return fields
+
+
+def verify(path, fields):
+    if path.stat().st_size != int(fields["CSIZE"]):
+        raise ValueError("The archive size differs from the local package index.")
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    if digest != fields["SHA256SUM"]:
+        raise ValueError("Package checksum mismatch.")
+    sig = path.with_suffix(".sig")
+    sig.write_bytes(base64.b64decode(fields["PGPSIG"], validate=True))
+    keys = KEYS/"archlinux.gpg"
+    if keys.read_bytes().startswith(b"-----BEGIN PGP"):
+        decoded = path.parent/"arch-public.gpg"
+        if not decoded.exists():
+            subprocess.run(["gpg", "--no-options", "--batch", "--homedir", path.parent,
+                            "--dearmor", "--output", decoded, keys], check=True)
+        keys = decoded
+    verification = subprocess.run(["gpgv", "--homedir", path.parent, "--keyring", keys,
+                                    "--status-fd", "1", sig, path], text=True, capture_output=True)
+    if verification.returncode:
+        raise ValueError(f"Signature check failed for {path.name}. "+verification.stderr.strip())
+    report = verification.stdout
+    valid = [line.split() for line in report.splitlines() if line.startswith("[GNUPG:] VALIDSIG ")]
+    revoked = set((KEYS/"archlinux-revoked").read_text().split())
+    if (len(valid) != 1 or valid[0][2] in revoked or valid[0][-1] in revoked
+            or re.search(r"\[GNUPG:\] (?:EXPKEYSIG|EXPSIG|REVKEYSIG|BADSIG|ERRSIG|NO_PUBKEY) ", report)):
+        raise ValueError("Package signature invalid, expired or revoked.")
+    print("Verified", fields["FILENAME"], "SHA-256", digest, "signer", valid[0][2], flush=True)
+
+
+def download(name, temp):
+    fields = info(name)
+    path = temp/fields["FILENAME"]
+    if not 0 < int(fields["CSIZE"]) < 24*1024*1024:
+        raise ValueError("Package exceeds the helper size limit.")
+    cache = Path("/var/cache/pacman/pkg")/path.name
+    if cache.is_file():
+        shutil.copyfile(cache, path)
+    else:
+        for base in (MIRRORS[0], MIRRORS[1]+name[0]+"/"+name+"/"):
+            result = subprocess.run(["curl", "-q", "--proto", "=https", "--proto-redir", "=https",
+                                     "--location", "--fail", "--silent", "--show-error",
+                                     "--max-filesize", fields["CSIZE"], "--connect-timeout", "8",
+                                     "--max-time", "60", "--output", path, base+path.name])
+            if result.returncode == 0:
+                break
+        else:
+            raise ValueError(f"Could not fetch the indexed version of {name}.")
+    verify(path, fields)
+    return path
+
+
+def extract(path, target):
+    patterns = [
+        r"usr/bin/(?:Xvfb|openbox|tesseract)",
+        r"usr/lib/lib(?:obrender|obt|leptonica|tesseract)\.so\.\d+(?:\.\d+)*",
+        r"usr/share/themes/Clearlooks/openbox-3/[A-Za-z0-9_.-]+",
+        r"etc/xdg/openbox/(?:rc|menu)\.xml",
+        r"usr/share/tessdata/eng\.traineddata",
+        r"usr/share/tessdata/configs/tsv",
+        r"usr/share/licenses/[a-zA-Z0-9_.+-]+/[a-zA-Z0-9_.+-]+",
+    ]
+    names = subprocess.check_output(["bsdtar", "-tf", path], text=True)
+    for name in names.splitlines():
+        if ".." in name or not any(re.fullmatch(pattern, name) for pattern in patterns):
+            continue
+        content = subprocess.check_output(["bsdtar", "-xOf", path, name])
+        if not content:
+            continue  # Ignore links. Derive SONAMEs only for verified files.
+        dest = target/name
+        dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with dest.open("xb") as file:
+            file.write(content)
+        if name.startswith("usr/bin/"):
+            dest.chmod(0o700)
+        elif name.startswith("usr/lib/"):
+            soname = re.match(r".+\.so\.\d+", dest.name)[0]
+            if dest.name != soname:
+                (dest.parent/soname).symlink_to(dest.name)
+
+
+def install(name, sources, packages):
+    folder = ROOT/name
+    if folder.exists():
+        print("Kept existing", folder)
+        return
+    with tempfile.TemporaryDirectory(dir=ROOT) as work:
+        target = Path(work)
+        for package in packages:
+            extract(download(package, sources), target)
+        commands = ["tesseract"] if name == "ocr" else ["Xvfb", "openbox"]
+        for command in commands:
+            executable = target/"usr/bin"/command
+            if not executable.is_file():
+                raise ValueError(f"Package did not supply {command}.")
+            # Inspect dynamic dependencies without starting a display.
+            result = subprocess.run(["ldd", executable], capture_output=True, text=True,
+                                    env={"PATH":"/usr/bin:/bin", "LC_ALL":"C",
+                                         "LD_LIBRARY_PATH":str(target/"usr/lib")}, check=True)
+            missing = [line.strip() for line in result.stdout.splitlines() if "not found" in line]
+            if missing:
+                raise ValueError("System libraries needed for "+command+" include "+", ".join(missing))
+        if name == "ocr" and not (target/"usr/share/tessdata/eng.traineddata").is_file():
+            raise ValueError("Missing English trained data.")
+        # Publish each set only after all its checks. Never replace an existing installation.
+        target.rename(folder)
+    print("App-local helpers", folder)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ocr", action="store_true", help="Also include English text recognition.")
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        parser.error("Run this as your usual user.")
+    if platform.machine() != "x86_64" or not DB.is_file() or not (KEYS/"archlinux.gpg").is_file():
+        parser.error("Requires x86-64 Arch with the Extra sync database and Arch Linux keyring.")
+    if not all(shutil.which(x) for x in ("bsdtar", "gpg", "gpgv", "curl", "ldd")):
+        parser.error("Requires bsdtar, gpg, gpgv, curl and ldd.")
+    if ROOT.is_symlink():
+        parser.error("Won't write into a linked runtime directory.")
+    ROOT.mkdir(exist_ok=True, mode=0o700)
+    with tempfile.TemporaryDirectory(prefix="paraglide-packages-") as temp:
+        install("control", Path(temp), CONTROL)
+        if args.ocr:
+            install("ocr", Path(temp), OCR)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (KeyError, ValueError, subprocess.CalledProcessError, OSError) as exc:
+        sys.exit(f"Helper setup stopped: {exc}")

@@ -9,11 +9,11 @@ from __future__ import annotations
 from collections import defaultdict
 from io import BytesIO
 import os
-import shutil
 import subprocess
 
 from .actions import operate
 from .controls import Rect, norm, short
+from .helpers import environment, helper
 from .intent import Command, Problem
 from .planner import window_pixels
 
@@ -57,7 +57,8 @@ def match_words(tsv, query):
 
 
 def locate(pixels, label):
-    if not shutil.which("tesseract"):
+    program = helper("tesseract")
+    if not program:
         raise Problem("Install Tesseract with English data to recognise visible words.")
     buf = BytesIO()
     scale = 2 if pixels.width <= 1440 else 1
@@ -66,9 +67,10 @@ def locate(pixels, label):
         image = image.resize((image.width*scale, image.height*scale))
     image.save(buf, "PNG")
     try:
-        out = subprocess.run(["tesseract", "stdin", "stdout", "-l", "eng", "--psm", "11", "tsv"],
+        out = subprocess.run([program, "stdin", "stdout", "-l", "eng", "--psm", "11", "tsv"],
                              input=buf.getvalue(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                             env={**os.environ, "OMP_THREAD_LIMIT": "2"}, check=True, timeout=9)
+                             env={**environment("tesseract", os.environ), "OMP_THREAD_LIMIT": "2"},
+                             check=True, timeout=9)
     except (OSError, subprocess.SubprocessError):
         raise Problem("Text recognition failed. Check Tesseract's English data.") from None
     r = match_words(out.stdout.decode("utf-8", "replace"), label)

@@ -86,7 +86,8 @@ class Isolation(unittest.TestCase):
         self.assertEqual(args.control, ["editor", "--new-window", "file name"])
         self.assertTrue(args.listen)
         self.assertEqual(args.size, (1280, 800))
-        for value in (["control"], ["control", "--target", "other", "--", "app"],
+        self.assertEqual(parse_args(["control"]).control, [])
+        for value in (["control", "--"], ["control", "--target", "other", "--", "app"],
                       ["control", "--web", "https://example.org", "--", "editor"],
                       ["control", "--size", "4000x9999", "--", "app"]):
             with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):

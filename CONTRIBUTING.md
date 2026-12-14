@@ -11,6 +11,8 @@ Use the system Python and GTK packages listed in the [README](README.md). For th
 /usr/bin/python3 tests/headless.py
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/ui.py /tmp/paraglide-frames
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/launch.py
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/choosers.py
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/runtime.py
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/web.py
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/video.py
 /usr/bin/python3 tests/headless.py --wayland
@@ -22,7 +24,7 @@ Run these in order from the repository root as a normal user. The headless harne
 
 The GTK form and WebKit document have no mail transport. Their Send buttons update a local receipt. The UI test activates native widgets programmatically. The video test needs FFmpeg with libx264 and AAC, and Pillow. It uses a generated pattern and reads the decoded sound into a temporary file. The Wayland test uses a headless compositor, reads compositor pixels and checks that the fixture keeps focus. No test needs microphone access or global keyboard or pointer injection.
 
-The private desktop check requires Xvfb, Openbox, python-xlib, Mousepad, Tesseract with English data and Pillow. It runs under headless Sway with no host display. It verifies actual GTK events in a child X server, the pixels left by a drag, local word recognition, portable Unicode text on disk, review handling and process cleanup. Run it on a disposable test machine. Do not change the peer-identity check or point a test at your desktop.
+The private desktop checks require Xvfb, Openbox, python-xlib, Tesseract with English data and Pillow. The read-only `runtime.py` check blocks all input and also checks Meld and GNOME Text Editor if installed. The full `control.py` check runs under headless Sway with no host display and additionally needs Mousepad. It verifies actual GTK events in a child X server, the pixels left by a drag, local word recognition, portable Unicode text on disk, review handling and process cleanup. Run it on a disposable test machine. Do not change the peer-identity check or point a test at your desktop.
 
 ## Optional checks
 

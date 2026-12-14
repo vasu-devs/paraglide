@@ -17,6 +17,7 @@ with tempfile.TemporaryDirectory(prefix="paraglide install ") as tmp:
     for _ in range(2):
         subprocess.run([installer], env=env, check=True)
     assert entry.is_file() and launch.is_symlink()
+    assert "[Desktop Action Video]" in entry.read_text() and "[Desktop Action Control]" in entry.read_text()
     assert subprocess.check_output([launch, "--version"], env=env).startswith(b"ParaGlide ")
     if shutil.which("desktop-file-validate"):
         subprocess.run(["desktop-file-validate", entry], env=env, check=True)

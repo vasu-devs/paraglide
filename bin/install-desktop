@@ -37,11 +37,19 @@ Icon={icon}
 Terminal=false
 StartupNotify=false
 Categories=Utility;Accessibility;
-Actions=Listen;Stop;
+Actions=Listen;Control;Video;Stop;
 
 [Desktop Action Listen]
 Name=Toggle voice
 Exec={quoted(program)} listen
+
+[Desktop Action Control]
+Name=Control an app
+Exec={quoted(program)} control
+
+[Desktop Action Video]
+Name=Edit a video
+Exec={quoted(program)} video
 
 [Desktop Action Stop]
 Name=End session

@@ -11,12 +11,13 @@ import sys
 import re
 
 from . import __version__
+from .helpers import helper
 
 
 def parser():
     p = argparse.ArgumentParser(prog="paraglide", description="Voice, text and screen annotations for Linux.")
     p.add_argument("--version", action="version", version=f"ParaGlide {__version__}")
-    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "stop", "cancel", "ask", "doctor", "control"),
+    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "stop", "cancel", "ask", "doctor", "control", "video"),
                    default="start", help="Start or control the current session.")
     p.add_argument("instruction", nargs="*", help="Text for ask. Quote as a single argument.")
     p.add_argument("--listen", action="store_true", help="Start with the microphone on.")
@@ -50,14 +51,17 @@ def parse_args(argv):
     if "--" in argv and "control" in argv[:argv.index("--")]:
         split = argv.index("--")
         argv, application = argv[:split], argv[split+1:]
+        if not application:
+            p.error("choose an application after -- or omit -- to use the picker")
     args = p.parse_args(argv)
+    movie = args.video or args.action == "video"
     if args.pause is None:
-        args.pause = 1472 if args.video else 288
+        args.pause = 1472 if movie else 288
     args.control = application
-    if args.video and (args.web or args.target or args.vision or args.compact or args.action == "control"):
+    if movie and (args.web or args.target or args.vision or args.compact or args.action == "control"):
         p.error("use --video with one local file and no --web, --vision, --compact, --target or control")
     if args.action == "control":
-        if not args.control or args.web or args.compact or args.target:
+        if args.web or args.compact or args.target:
             p.error("use paraglide control [options] -- APP [app arguments] with no --web, --compact or --target")
     elif application:
         p.error("use control before -- APP")
@@ -116,11 +120,11 @@ def doctor(config):
     print(f"{'Voice Python':<19} {speech_python()}")
     print(f"{'Local planner':<19} {config.model or 'off'}")
     print(f"{'Window capture':<19} {'opted in' if config.vision else 'off'}")
-    missing = [x for x in ("Xvfb", "openbox", "dbus-daemon") if not shutil.which(x)]
+    missing = [x for x in ("Xvfb", "openbox", "dbus-daemon") if not helper(x)]
     if not importlib.util.find_spec("Xlib"):
         missing.append("python-xlib")
     print(f"{'Private control':<19} {'missing ' + ', '.join(missing) if missing else 'available'}")
-    print(f"{'Text recognition':<19} {'available' if shutil.which('tesseract') and importlib.util.find_spec('PIL') else 'needs Tesseract and Pillow'}")
+    print(f"{'Text recognition':<19} {'available' if helper('tesseract') and importlib.util.find_spec('PIL') else 'needs Tesseract and Pillow'}")
     print(f"{'Video editing':<19} {'available' if shutil.which('ffmpeg') and shutil.which('ffprobe') else 'needs FFmpeg'}")
     if config.check_voice:
         result = subprocess.run([*voice_argv(config), "--load-only"], timeout=90,
@@ -151,13 +155,19 @@ def main(argv=None):
     app = Gtk.Application(application_id="io.github.vasu_devs.ParaGlide",
                           flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
     active = None
+    picker = None
 
     def handle(_app, request):
-        nonlocal active
+        nonlocal active, picker
         args_in = request.get_arguments()
         if len(args_in) != 4:
             return 2
         action = args_in[1]
+        if picker:
+            if action in ("stop", "cancel", "toggle"):
+                picker.response(Gtk.ResponseType.CANCEL)
+                return 0
+            return 2
         if active:
             if args_in[3] and action not in ("stop", "cancel", "toggle"):
                 message = "A session is running. Stop it before changing launch options.\n"
@@ -181,6 +191,14 @@ def main(argv=None):
                 active.refresh()
         elif action not in ("stop", "cancel"):
             try:
+                if (args.action == "control" and not args.control) or (args.action == "video" and not args.video):
+                    from .chooser import choose, create
+                    picker = create(args.action)
+                    try:
+                        if not choose(picker, args):
+                            return 0
+                    finally:
+                        picker = None
                 active = Overlay(app, args)
             except (ValueError, RuntimeError, ImportError, Problem) as exc:
                 print(exc, file=sys.stderr)
@@ -192,6 +210,8 @@ def main(argv=None):
         return 0
 
     def stop():
+        if picker:
+            picker.response(Gtk.ResponseType.CANCEL)
         if active and not active.session.closed:
             active.session.stop(force=True)
         app.quit()
@@ -200,5 +220,5 @@ def main(argv=None):
     for signum in (signal.SIGTERM, signal.SIGINT):
         GLib.unix_signal_add(GLib.PRIORITY_HIGH, signum, stop)
     app.connect("command-line", handle)
-    new_options = "options" if any(arg.startswith("--") for arg in argv) else ""
+    new_options = "options" if args.action in ("control", "video") or any(arg.startswith("--") for arg in argv) else ""
     return app.run(["paraglide", args.action, " ".join(args.instruction), new_options])

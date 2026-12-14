@@ -39,7 +39,7 @@ cd paraglide
 
 Click the field, type **Draw a clock**, and press Enter. Click the status pill to type **Show ideas for a Swiss railway clock**, then **Apply those**. The clock keeps time as each change is checked off. **Export SVG** saves the current frame in `~/Documents/ParaGlide`.
 
-To link this checkout into your application menu and `~/.local/bin`, run `./bin/install-desktop`. Keep the checkout in place. `./bin/install-desktop --remove` removes its launcher and menu entry. It doesn't change shortcuts or enable autostart.
+Run `./bin/install-desktop` to link this checkout into your application menu and `~/.local/bin`. Open **ParaGlide** to toggle the overlay. Desktops with launcher actions also offer **Toggle voice**, **Control an app**, **Edit a video** and **End session**. Keep the checkout in place. `./bin/install-desktop --remove` removes the launcher and menu entry. It doesn't change shortcuts or enable autostart.
 
 ## Speak
 
@@ -78,6 +78,10 @@ sudo pacman -S --needed xorg-server-xvfb openbox python-xlib mousepad
 sudo apt install xvfb openbox python3-xlib mousepad
 ~~~
 
+On x86-64 Arch and CachyOS, `./bin/setup-arch-runtime --ocr` can supply Xvfb, Openbox and English text recognition inside this checkout without root. You still need the Python bindings and shared libraries. See [how the optional setup works](docs/commands.md#arch-helpers).
+
+Run `./bin/paraglide control` to choose an app, or specify it directly.
+
 ~~~sh
 ./bin/paraglide control -- mousepad --disable-server
 ~~~
@@ -94,7 +98,7 @@ This creates a separate X server, clipboard, session bus and app profile. Apps s
 
 ## Edit a video
 
-Install FFmpeg with H.264 and AAC support. Open a local clip in the built-in viewer.
+Install FFmpeg with H.264 and AAC support. Use `./bin/paraglide video` to choose a local clip, or give its path.
 
 ~~~sh
 ./bin/paraglide --video "/path/to/clip.mp4" --listen

@@ -48,6 +48,8 @@ jobs:
       - name: Check the real overlay and launcher
         run: |
           /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/ui.py "$RUNNER_TEMP/frames"
+          /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/choosers.py
+          /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/runtime.py
           /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/launch.py
       - name: Check command and safety contracts
         run: /usr/bin/python3 -m unittest discover -s tests -v

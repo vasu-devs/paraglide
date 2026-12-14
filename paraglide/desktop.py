@@ -38,6 +38,35 @@ def hypr_window():
     return {}
 
 
+def x11_bounds(target):
+    """Locate the active X client only when both its PID and title match."""
+    if os.getenv("WAYLAND_DISPLAY") or not os.getenv("DISPLAY"):
+        return None
+    try:
+        from Xlib import X, display
+        connection = display.Display()
+        try:
+            def prop(win, name):
+                return win.get_full_property(connection.intern_atom(name), X.AnyPropertyType).value
+            root = connection.screen().root
+            wid = prop(root, "_NET_ACTIVE_WINDOW")[0]
+            win = connection.create_resource_object("window", wid)
+            if (int(prop(win, "_NET_WM_PID")[0]) != target.pid
+                    or prop(win, "_NET_WM_NAME").decode() != target.title):
+                return None
+            bounds = win.get_geometry()
+            at = root.translate_coords(win, 0, 0)
+            if prop(root, "_NET_ACTIVE_WINDOW")[0] == wid:
+                return Rect(at.x, at.y, bounds.width, bounds.height)
+        finally:
+            connection.close()
+    except Exception:
+        # This is an optional read-only geometry source. An inaccessible or
+        # changed window must never redirect control to a different client.
+        return None
+    return None
+
+
 def _implements(node, interface):
     # get_interfaces() also works with the older AT-SPI shipped by many
     # distributions. It returns names such as "Text" and "EditableText".
@@ -132,8 +161,10 @@ def _entry(node, role, states, rect, name, number):
 
 
 class Desktop:
-    def __init__(self, exclude_pid=None):
+    def __init__(self, exclude_pid=None, private=False):
         self.exclude_pid = exclude_pid
+        self.private = private
+        self.first_window = True
         A.init()
         A.set_timeout(450, 1000)
 
@@ -148,6 +179,18 @@ class Desktop:
             context.iteration(False)
 
     def windows(self):
+        # GTK 4 can display a private client over a second before it registers
+        # on AT-SPI. Only wait for the first window in an empty guest session.
+        # Later observations (including review checks) must see any loss at once.
+        deadline = time.monotonic() + (2.75 if self.private and self.first_window else 0)
+        self.first_window = False
+        while True:
+            windows = self._windows()
+            if windows or time.monotonic() >= deadline:
+                return windows
+            time.sleep(.05)
+
+    def _windows(self):
         self.sync()
         desktop = A.get_desktop(0)
         if not desktop:
@@ -213,6 +256,19 @@ class Desktop:
                 and "at" in current and "size" in current)
         if hypr:
             bounds = Rect(*current["at"], *current["size"])
+        gtk4 = False
+        with suppress(GLib.Error, AttributeError):
+            # AT-SPI exposes toolkit metadata on the application object.
+            # GTK's top-level window can return None for both attributes.
+            app = root.get_application()
+            gtk4 = (app.get_toolkit_name().lower() == "gtk"
+                    and app.get_toolkit_version().startswith("4."))
+        if gtk4 and not hypr:
+            # GTK 4 reports (0, 0) for screen-space coordinates. Mapping the
+            # window-local rectangles requires a trustworthy client origin.
+            bounds = x11_bounds(target)
+        relative = hypr or gtk4
+        origin = _rect(root, A.CoordType.WINDOW) if gtk4 and bounds else None
         result = Snapshot(target, [], bounds)
         if root.get_child_count() > BUDGET:
             result.truncated = True
@@ -249,10 +305,13 @@ class Desktop:
                 # wrappers. Traverse them, but expose only visible controls.
                 if S.VISIBLE not in st or (S.SHOWING not in st and S.FOCUSED not in st):
                     continue
-                if hypr:
+                if relative:
                     r = _rect(node, A.CoordType.WINDOW)
-                    if r:
-                        r = Rect(r.x + bounds.x, r.y + bounds.y, r.w, r.h)
+                    if not bounds:
+                        r = None
+                    elif r:
+                        r = Rect(r.x + bounds.x - (origin.x if origin else 0),
+                                 r.y + bounds.y - (origin.y if origin else 0), r.w, r.h)
                 else:
                     r = _rect(node)
                 if r and bounds:

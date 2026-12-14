@@ -276,7 +276,7 @@ def main():
             from .web import WebDesktop
             desktop = WebDesktop(emit)
         else:
-            desktop = Desktop(os.getppid())
+            desktop = Desktop(os.getppid(), private=request["options"].get("control", False))
         task = Task(desktop, request["options"])
         task.run([Command(**step) for step in request["commands"]])
         emit("finished")

@@ -1,0 +1,65 @@
+"""Use native chooser APIs on an empty, disconnected GTK display."""
+import os
+from pathlib import Path
+import sys
+import time
+
+assert os.getenv("GDK_BACKEND") == "broadway"
+assert not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY")
+assert Path.home().name.startswith("paraglide-test-")
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from paraglide.chooser import application_argv, choose, create, GLib, Gtk
+from paraglide.cli import parse_args
+from paraglide.intent import Problem
+try:
+    import gi
+    gi.require_version("GioUnix", "2.0")
+    from gi.repository import GioUnix as Gio
+except (ValueError, ImportError):
+    from gi.repository import Gio
+
+folder = Path.home()/"applications"
+folder.mkdir(exist_ok=True)
+launcher = folder/"test-editor.desktop"
+launcher.write_text('[Desktop Entry]\nType=Application\nName=Test Editor\n'
+                    'Exec=/usr/bin/true --new-window "Two words" %U\nMimeType=text/plain;\n')
+info = Gio.DesktopAppInfo.new_from_filename(str(launcher))
+assert application_argv(info) == ["/usr/bin/true", "--new-window", "Two words"]
+
+for idx, command in enumerate(("sh -c example", "true --file=%u", "env FOO=bar editor")):
+    path = folder/f"rejected-{idx}.desktop"
+    path.write_text(f"[Desktop Entry]\nType=Application\nName=Wrapper\nExec={command}\n")
+    try:
+        application_argv(Gio.DesktopAppInfo.new_from_filename(str(path)))
+        raise AssertionError("Must not translate an indirect launcher into private input")
+    except Problem:
+        pass
+
+app = create("control")
+assert not app.get_focus_on_map()
+GLib.timeout_add(300, lambda: app.response(Gtk.ResponseType.CANCEL))
+assert not choose(app, parse_args(["control"]))
+print("PASS  Application chooser, direct desktop entries, rejection of wrappers and cancellation", flush=True)
+movie = Path.home()/"sample video.mp4"
+movie.write_bytes(b"chooser test only")
+config = parse_args(["video"])
+dialog = create("video")
+assert dialog.get_local_only() and not dialog.get_focus_on_map()
+dialog.set_filename(str(movie))
+start = time.monotonic()
+
+
+def respond():
+    if dialog.get_filename() == str(movie):
+        dialog.response(Gtk.ResponseType.OK)
+        return False
+    if time.monotonic()-start > 5:
+        dialog.response(Gtk.ResponseType.CANCEL)
+        return False
+    return True
+
+
+GLib.timeout_add(100, respond)
+assert choose(dialog, config) and config.video == str(movie) and config.pause == 1472
+print("PASS  Native GTK video chooser returned only the chosen local path", flush=True)

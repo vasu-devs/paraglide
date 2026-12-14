@@ -34,7 +34,7 @@ The program rechecks a target before acting. The review expires after 45 seconds
 
 ## Private desktop
 
-Launch a trusted graphical app with `./bin/paraglide control -- APP [ARGUMENTS]`. Options such as `--listen`, `--wake Glide` and `--size 1280x800` go before the double dash. Do not combine this with `--compact`, `--web` or a host `--target`. The desktop runs Xvfb and Openbox and accepts X11 clients. Apps that need a hardware GPU, Wayland-only protocols or existing login sessions may not work.
+Use `./bin/paraglide control` to pick a trusted native app. The picker reads graphical desktop entries and skips file placeholders. Some launchers require a wrapper or arguments. To specify the program yourself, use `./bin/paraglide control -- APP [ARGUMENTS]`. Options such as `--listen`, `--wake Glide` and `--size 1280x800` go before the double dash. Do not combine this with `--compact`, `--web` or a host `--target`. The desktop runs Xvfb and Openbox and accepts X11 clients. Apps that need a hardware GPU, Wayland-only protocols or existing login sessions may not work.
 
 | Instruction | Effect inside the private display |
 | --- | --- |
@@ -57,6 +57,12 @@ With a local vision model, `control --model MODEL --vision -- APP` also allows o
 Check **both the window and the focused field** in the viewer. A gesture can affect any part of the private screen. Clicks, drags, pasted text and shortcuts ask first even with `--hands-free`. Direct arrows, moves and wheel steps run immediately when typed. For speech they need review unless hands-free mode is enabled. A sent event is no guarantee the app acted on it. Check the app, or ask it to **Read** a named field.
 
 The stop square or `paraglide stop` asks before closing the desktop. Cancel keeps your work open with the microphone off. Save before confirming. The guest profile under `$XDG_DATA_HOME/paraglide/desktops` (normally `~/.local/share/paraglide/desktops`) is retained. Its path is printed at launch. Use an absolute path to save somewhere else. See [the privacy boundaries](../SECURITY.md).
+
+### Arch helpers
+
+Prefer distro packages for automatic updates. On an existing x86-64 Arch or CachyOS desktop, `./bin/setup-arch-runtime` can install the display helpers locally. Add `--ocr` for Tesseract, Leptonica and English data. Keep `python-xlib`, `python-pillow`, D-Bus, X11 libraries and `xorg-xkbcomp` available on the system. The script checks dynamic library dependencies. It doesn't resolve or install system packages.
+
+The script needs a current Extra package index and [Arch keyring](https://man.archlinux.org/man/pacman-key.8.en), bsdtar, GnuPG, curl and ldd. It first tries the package cache, then the official mirror and package archive. It checks archive size, SHA-256 and signatures before extracting selected files under `.paraglide/control` and `.paraglide/ocr`. No package hooks run. Existing helper directories are left alone. Use system updates or a fresh checkout to get new versions. System executables take precedence. Verify availability with `./bin/paraglide doctor`.
 
 ## Drawing and revision
 
@@ -95,7 +101,7 @@ Use an existing branch name with “includes”, “depends on”, “contains�
 
 ## Video editing
 
-Start `./bin/paraglide --video clip.mp4`. Add `--listen` for voice and `--export-dir /path/to/folder` to choose where new files go. The editor runs local FFmpeg and ffprobe. It accepts ordinary files such as MP4, MOV, MKV and WebM, up to 24 hours, 240 fps and 36 megapixels per frame. Use a trusted source. In video mode commands stay in this workspace. The editor doesn't send your file to a model or operate a separate application.
+Start `./bin/paraglide video` for the file picker or `./bin/paraglide --video clip.mp4` for a specific file. Add `--listen` for voice and `--export-dir /path/to/folder` to choose where new files go. The editor runs local FFmpeg and ffprobe. It accepts ordinary files such as MP4, MOV, MKV and WebM, up to 24 hours, 240 fps and 36 megapixels per frame. Use a trusted source. In video mode commands stay in this workspace. The editor doesn't send your file to a model or operate a separate application.
 
 | Instruction | Effect |
 | --- | --- |
@@ -160,7 +166,7 @@ For optional vision, install Pillow and either `grim` with Hyprland or `python-x
 
 ## Troubleshooting
 
-- **No controls** · Check `./bin/paraglide doctor`, enable accessibility in the target app and reopen it if necessary. Some canvas, game and terminal surfaces expose no usable controls.
+- **No controls** · Check `./bin/paraglide doctor`, enable accessibility in the target app and reopen it if necessary. For a GTK 4 app, try starting just that process with [`GTK_A11Y=atspi`](https://docs.gtk.org/gtk4/running.html#gtk_a11y). The private desktop sets this for its own apps. Some canvas, game and terminal surfaces expose no usable controls.
 - **No voice** · Check the selected input in your desktop sound settings and run `./bin/paraglide doctor --check-voice`. Use the same `--speech-model` as at setup.
 - **Wrong display** · Restart with `--monitor N`. Try `--compact` on a compositor without supported layer-shell.
 - **Slow local model** · Start with a smaller model that supports structured output. Direct commands work without a model. A model request can time out before completion.

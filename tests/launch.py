@@ -24,8 +24,9 @@ try:
         assert p.poll() is None
         time.sleep(.05)
     assert running()
-    refused = subprocess.run([program, "--target", "Another app", "ask", "Clear"], timeout=5)
-    assert refused.returncode == 2
+    for argv in (["--target", "Another app", "ask", "Clear"], ["control"], ["video"]):
+        refused = subprocess.run([program, *argv], timeout=5)
+        assert refused.returncode == 2
     secondary("ask", "Make it a railway clock")
     secondary("ask", "Export SVG")
     paths = list(folder.glob("ParaGlide-*.svg"))
@@ -43,3 +44,22 @@ finally:
     if p.poll() is None:
         p.terminate()
         p.wait(4)
+
+for action in ("control", "video"):
+    p = subprocess.Popen([program, action])
+    try:
+        for _ in range(60):
+            if running():
+                break
+            assert p.poll() is None
+            time.sleep(.05)
+        assert running()
+        time.sleep(.4)
+        assert p.poll() is None
+        secondary("cancel")
+        assert p.wait(5) == 0 and not running()
+    finally:
+        if p.poll() is None:
+            p.terminate()
+            p.wait(4)
+print("PASS  Application and video menu actions, remote cancellation of each picker")

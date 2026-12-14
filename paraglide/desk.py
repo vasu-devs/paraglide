@@ -25,6 +25,7 @@ from gi.repository import GLib
 
 from .actions import prepare
 from .controls import short
+from .helpers import environment, helper
 from .intent import Command, Problem
 from .scene import Mark
 
@@ -60,6 +61,7 @@ def subprocess_env(home, temp, authority):
         "XDG_DATA_HOME": str(home/".local/share"), "XDG_STATE_HOME": str(home/".local/state"),
         "XDG_SESSION_TYPE": "x11", "XAUTHORITY": str(authority), "GDK_BACKEND": "x11",
         "QT_QPA_PLATFORM": "xcb", "NO_AT_BRIDGE": "0", "GTK_USE_PORTAL": "0",
+        "GTK_A11Y": "atspi",
         "GIO_USE_VFS": "local", "GIO_USE_PORTALS": "0", "LIBGL_ALWAYS_SOFTWARE": "1",
         "PYTHONDONTWRITEBYTECODE": "1",
     }
@@ -67,9 +69,11 @@ def subprocess_env(home, temp, authority):
 
 class DesktopSession:
     def __init__(self, argv, size):
-        for name in ("Xvfb", "dbus-daemon", "openbox", argv[0]):
-            if not shutil.which(name):
+        for name in ("Xvfb", "dbus-daemon", "openbox"):
+            if not helper(name):
                 raise Problem(f"Control mode needs {name}. See the installation guide.")
+        if not shutil.which(argv[0]):
+            raise Problem(f"Can't find the application {argv[0]}.")
         try:
             from Xlib import X, display
             from Xlib.ext import xtest
@@ -99,7 +103,7 @@ class DesktopSession:
             self.env = subprocess_env(home, temp, authority)
             r, w = os.pipe()
             try:
-                self.server = self.spawn(["Xvfb", "-displayfd", str(w), "-screen", "0",
+                self.server = self.spawn([helper("Xvfb"), "-displayfd", str(w), "-screen", "0",
                                           f"{self.width}x{self.height}x24", "-nolisten", "tcp",
                                           "-noreset", "-auth", str(authority)], pass_fds=(w,))
                 os.close(w)
@@ -142,7 +146,8 @@ class DesktopSession:
                 if registry.is_file():
                     self.spawn([str(registry)])
                     break
-            self.manager = self.spawn(["openbox", "--sm-disable"])
+            self.manager = self.spawn([helper("openbox"), "--sm-disable"],
+                                      env=environment("openbox", self.env))
             for _ in range(100):
                 if self.properties("_NET_SUPPORTING_WM_CHECK"):
                     break
@@ -160,8 +165,8 @@ class DesktopSession:
                 raise
             raise Problem(f"Couldn't start the private desktop ({exc}).") from None
 
-    def spawn(self, argv, **kwargs):
-        process = subprocess.Popen(argv, env=self.env, stdin=subprocess.DEVNULL,
+    def spawn(self, argv, env=None, **kwargs):
+        process = subprocess.Popen(argv, env=self.env if env is None else env, stdin=subprocess.DEVNULL,
                                    start_new_session=True, **kwargs)
         self.processes.append(process)
         return process
