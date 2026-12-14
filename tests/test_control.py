@@ -12,7 +12,7 @@ from unittest.mock import patch
 from paraglide.actions import key_names, operate, prepare, prompt
 from paraglide.cli import parse_args
 from paraglide.desk import DesktopSession, line_from, subprocess_env, write_authority
-from paraglide.intent import Command, Problem, parse
+from paraglide.intent import Command, Problem, parse, spoken
 from paraglide.scene import Scene
 from paraglide.task import Task
 
@@ -41,6 +41,25 @@ class Input(unittest.TestCase):
         for value in ("Ctrl + Shift", "Ctrl+Ctrl+a", "alt key S", "F25", "a b", "Super"):
             with self.subTest(value=value), self.assertRaises(Problem):
                 key_names(value)
+
+    def test_spoken_positions(self):
+        for phrase, equivalent in (
+                ("Click at thirty percent, fifty percent.", "click at 30 50"),
+                ("Right, click at, 30%, 50%.", "right click at 30 50"),
+                ("Press Control, Shift, S.", "press ctrl+shift+s"),
+                ("Right-click at zero, one hundred.", "right click 0 100"),
+                ("Drag from ten, forty to seventy two, fifty.", "drag 10 40 to 72 50"),
+                ("Double click at two hundred and six, twenty-four pixels.", "double click 206 24 px"),
+                ("Press Control Shift S.", "press ctrl+shift+s")):
+            with self.subTest(phrase=phrase):
+                cmd, = spoken(phrase)
+                self.assertEqual(prepare(cmd, 1280, 800), prepare(parse(equivalent), 1280, 800))
+        self.assertEqual(parse("click twenty one"), Command("click", "twenty one"))
+        for phrase in ("Click at twenty one.", "Drag from 10, 40 to 70 to 50.",
+                       "Click at 30% 40 pixels.", "Click at five minus two.",
+                       "Click at 50-40.", "Click at 30%.", "Click at 30.2, 50."):
+            with self.subTest(phrase=phrase), self.assertRaises(Problem):
+                spoken(phrase)
 
     def test_paste(self):
         action = prepare(parse('type "Tōkyō → Zurich"'), 640, 480)
@@ -86,6 +105,8 @@ class Isolation(unittest.TestCase):
         self.assertEqual(args.control, ["editor", "--new-window", "file name"])
         self.assertTrue(args.listen)
         self.assertEqual(args.size, (1280, 800))
+        self.assertEqual(args.pause, 448)
+        self.assertEqual(parse_args(["control", "--pause", "352"]).pause, 352)
         self.assertEqual(parse_args(["control"]).control, [])
         for value in (["control", "--"], ["control", "--target", "other", "--", "app"],
                       ["control", "--web", "https://example.org", "--", "editor"],

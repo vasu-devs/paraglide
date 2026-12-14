@@ -59,6 +59,8 @@ class Words(unittest.TestCase):
         self.assertFalse(spoken("glider launch", "glide"))
         self.assertEqual(spoken("Hey, Glide, please draw a clock.", "glide")[0].op, "clock")
         self.assertEqual(spoken("Stop!", "glide")[0].op, "stop")
+        self.assertEqual(spoken("Please end the session.", "glide"), [Command("quit")])
+        self.assertEqual(spoken("End the call, please!", "glide"), [Command("quit")])
 
     def test_interrupt_precedes_action(self):
         self.assertEqual(sequence("click send then stop"), [Command("stop")])
@@ -161,6 +163,33 @@ class Grounding(unittest.TestCase):
         self.snap.controls.append(digit)
         self.assertEqual(self.snap.resolve(parse("press 2")), digit)
         self.assertEqual(self.snap.resolve(parse("press #2")), self.send)
+        self.assertEqual(self.snap.resolve(parse("press number two")), self.send)
+        self.assertEqual(spoken("Show the controls."), [Command("inspect")])
+        self.assertEqual(spoken('Type "number one, then twenty-three."'),
+                         [Command("append", "", "number one, then twenty-three.")])
+        self.assertEqual(spoken('Set number one to "number two"'),
+                         [Command("fill", "number one", "number two")])
+
+    def test_numbers_are_bound_to_the_visible_document(self):
+        self.snap.truncated = True
+        fake = SimpleNamespace(observe=lambda _: self.snap, perform=lambda *args: "activated")
+        updates = []
+        task = Task(fake, {"screen":[0,0,800,600]}, lambda *a, **k:None, updates.append)
+        for label in ("number two", "# 2", "NumbER   2", "＃２"):
+            with self.subTest(label=label), self.assertRaisesRegex(Problem, "numbers changed"):
+                task.execute(parse(f"click {label}"))
+        self.assertFalse(updates)
+        task.run(spoken("Show the controls."))
+        self.snap.target = replace(self.snap.target, title="Other draft")
+        with self.assertRaisesRegex(Problem, "numbers changed"):
+            task.run(spoken("Click number two."))
+        self.assertFalse(updates)
+        task.run(spoken("Show the controls."))
+        task.run(spoken("Click number two."))
+        self.assertEqual(len(updates), 1)
+        self.assertIn("Send", updates[0])
+        with self.assertRaisesRegex(Problem, "numbers changed"):
+            task.run(spoken("Click number two."))
 
     def test_compose_field_aliases(self):
         target = replace(self.field, name="Message body")

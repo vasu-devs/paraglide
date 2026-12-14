@@ -13,27 +13,12 @@ import subprocess
 import unicodedata
 
 from .intent import Problem, strip_intro, unquote
+from .numerals import number_words
 
 # No network, playlists, shell expansion or arbitrary filter expressions.
 LIMITS = ["-protocol_whitelist", "file,pipe",
           "-format_whitelist", "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpegts,ogg"]
 NUM = r"[+-]?(?:\d{1,4}(?:\.\d{1,3})?|\.\d{1,3})"
-UNITS = ("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen "
-         "fifteen sixteen seventeen eighteen nineteen").split()
-TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"]
-VALUES = {word: i for i, word in enumerate(UNITS)}
-VALUES.update({word: i*10 for i, word in enumerate(TENS) if word})
-
-
-def number_words(text):
-    def convert(match):
-        a, b = match[1], match[2]
-        n = VALUES[a]
-        if b and n >= 20 and n % 10 == 0 and 0 < VALUES[b] < 10:
-            return str(n+VALUES[b])
-        return str(n) + ((" "+str(VALUES[b])) if b else "")
-    words = "|".join(VALUES)
-    return re.sub(rf"\b({words})(?:[ -]({words}))?\b", convert, text)
 
 
 def seconds(text):

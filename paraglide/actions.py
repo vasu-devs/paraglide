@@ -8,6 +8,7 @@ import select
 import sys
 
 from .intent import Command, Problem
+from .numerals import number_words
 
 MODIFIERS = {
     "ctrl": "Control_L", "control": "Control_L", "shift": "Shift_L", "alt": "Alt_L",
@@ -49,16 +50,24 @@ def key_names(label):
 
 def direct_input(text):
     """Extra commands recognised before a named button such as 'click Send'."""
-    low = text.casefold().replace("double-click", "double click").replace("right-click", "right click")
-    if m := re.fullmatch(r"(click|double click|right click|middle click|move(?: the pointer)?|drag)"
-                         r" (?:at |from |to )?(\d{1,4})%?[, ]+(\d{1,4})%?"
-                         r"(?: to (\d{1,4})%?[, ]+(\d{1,4})%?)?(?: (px|pixels))?", low):
-        op = m[1].removesuffix(" the pointer")
-        if (op == "drag") != bool(m[4]):
-            raise Problem("For a drag, give both ends. For a click, give one position.")
-        return Command("gesture", op, "px" if m[6] else "%", ",".join(s for s in m.groups()[1:5] if s))
+    low = re.sub(r"^(double|right|middle)(?:-|, +)click\b", r"\1 click", text.casefold())
+    if move := re.fullmatch(r"(click|double click|right click|middle click|move(?: the pointer)?|drag)"
+                            r" (?:(at|from|to),? )?(.+)", low):
+        op = move[1].removesuffix(" the pointer")
+        # Keep button names intact. Only expand words after a position cue.
+        coords = number_words(move[3]) if move[2] else move[3]
+        coords = re.sub(r"(?<=\d) *(?:per ?cent\b|%)", "%", coords)
+        pair = r"([0-9]{1,4})%?(?: *, *| +)([0-9]{1,4})%?"
+        if m := re.fullmatch(pair + rf"(?: to {pair})?(?: (px|pixels))?", coords):
+            if (op == "drag") != bool(m[3]):
+                raise Problem("For a drag, give both ends. For a click, give one position.")
+            if m[5] and "%" in coords:
+                raise Problem("Use either percentages or pixels for the whole gesture.")
+            return Command("gesture", op, "px" if m[5] else "%", ",".join(s for s in m.groups()[:4] if s))
+        if (move[2] or op == "drag") and re.match(r"[+-]?\d", coords):
+            raise Problem("Give two whole coordinates for each position, for example “click at 30, 50”.")
     if m := re.fullmatch(r"(?:press|hit|shortcut|key) (?:the )?(.+?)(?: key)?", low):
-        key = m[1]
+        key = re.sub(rf"\b({'|'.join(MODIFIERS)}), +", r"\1 ", m[1])
         if (low.startswith(("shortcut ", "key ")) or "+" in key
                 or key.split()[0] in MODIFIERS or re.fullmatch(r"f(?:[1-9]|1[012])", key)
                 or key in {"delete", "home", "end", "page up", "page down", "insert", "esc"}):

@@ -15,6 +15,8 @@ import wave
 PHRASES = {"tap": "Click the yellow circle.", "stop": "Cancel the task.",
            "drag": "Drag the blue square onto the yellow circle.",
            "negative": "Please don't click the yellow circle.",
+           "grid": "Click at thirty percent, fifty percent.",
+           "shortcut": "Press Control Shift S.",
            "absent": "Click the purple hexagon."}
 
 

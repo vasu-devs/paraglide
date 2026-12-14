@@ -15,7 +15,8 @@ import time
 from dataclasses import asdict
 from urllib.parse import urlsplit
 
-from .controls import NotFound, Rect, Target, needs_review, norm, review_text, short, validate_action
+from .controls import (NotFound, Rect, Target, control_number, needs_review, norm, review_text,
+                       short, validate_action)
 from .intent import Command, Problem
 from .planner import Planner
 
@@ -80,6 +81,10 @@ class Task:
 
     def observe(self):
         snapshot = self.desktop.observe(self.target)
+        if self.numbers and self.target != snapshot.target:
+            # A new document can occupy the same window and reuse its paths.
+            self.numbers = {}
+            self.send("numbers", value={})
         self.target = snapshot.target
         self.send("target", target=asdict(snapshot.target))
         return snapshot
@@ -149,7 +154,7 @@ class Task:
         try:
             item = snap.resolve(cmd)
         except NotFound:
-            if (not self.opts.get("model") or cmd.target.casefold().startswith(("#", "number "))
+            if (not self.opts.get("model") or norm(cmd.target).startswith(("#", "number "))
                     or cmd.op not in {"mark", "point", "fill", "click", "append"}):
                 raise
             if cmd.op in {"mark", "point"}:
@@ -161,7 +166,7 @@ class Task:
         if self.opts.get("expected_field") and (
                 cmd.op != "format" or item.path != self.opts["expected_field"]):
             raise Problem("The draft field changed. Ask for the format again.")
-        if cmd.target.casefold().startswith(("#", "number ")):
+        if control_number(cmd.target) is not None:
             if self.numbers.get(str(item.id)) != [item.path, item.name, item.role]:
                 raise Problem("Control numbers changed. Say “show controls” again.")
         if cmd.op in {"mark", "point"}:
@@ -191,7 +196,7 @@ class Task:
 
     def act(self, snap, item, cmd, source):
         cmd = validate_action(cmd, item)
-        if snap.truncated and source != "model" and not cmd.target.startswith("#"):
+        if snap.truncated and source != "model" and control_number(cmd.target) is None:
             raise Problem("The window is too large to match safely. Use “show controls” and a number.")
         reviewed = (needs_review(cmd, item, source, self.opts.get("hands_free", False))
                     or (self.opts.get("web") and cmd.op in {"click", "fill", "append"}))
@@ -203,7 +208,7 @@ class Task:
         if reviewed and cmd.op == "click" and fresh.form_state() != snap.form_state():
             raise Problem("The form changed during review. Check it before continuing.")
         item = fresh.recheck(item)
-        if source != "model" and cmd.target and not cmd.target.startswith(("#", "number ")):
+        if source != "model" and cmd.target and control_number(cmd.target) is None:
             if fresh.resolve(cmd).path != item.path:
                 raise Problem("The target changed. Try the step again.")
         if item.rect and item.rect.intersect(self.screen):

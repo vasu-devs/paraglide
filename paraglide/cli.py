@@ -76,7 +76,10 @@ def parse_args(argv):
         if min(args.court[2:]) < 64 or any(n%2 for n in args.court):
             p.error("choose even coordinates and dimensions of at least 64 pixels")
     if args.pause is None:
-        args.pause = 1472 if movie and not match else 288
+        # Leave room for a short pause between spoken coordinates.
+        args.pause = 448 if args.action == "control" else 288
+        if movie and not match:
+            args.pause = 1472
     args.control = application
     if movie and (args.web or args.target or args.vision or args.compact or args.action == "control"):
         p.error("use --video with one local file and no --web, --vision, --compact, --target or control")

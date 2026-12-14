@@ -60,6 +60,22 @@ def check_readback(app, synthetic=False, label="meld"):
             s.respond(False)
             assert not s.review and not d.preview and not d.keys and not d.buttons
             print("PASS  Real private X server, GTK pixels, text recognition, refused input", flush=True)
+            s.submit("Show the controls.", source="speech")
+            wait(lambda: s.worker is None, s)
+            id_, = [key for key, (_, label, _) in s.numbers.items() if label == "Subject"]
+            name = "zero one two three four five six seven eight nine".split()[int(id_)]
+            s.submit(f"Circle number {name}.", source="speech")
+            wait(lambda: s.worker is None, s)
+            mark, = s.scene.state.marks
+            assert (mark.kind, mark.text) == ("circle", "Subject"), mark
+            # The same field at the same path is no longer in the same document.
+            log.with_suffix(".change").touch()
+            wait(lambda: '"changed"' in log.read_text(), s)
+            s.submit(f"Set number {name} to blocked", source="speech")
+            wait(lambda: s.review or s.worker is None, s)
+            assert not s.numbers and not s.review and "numbers changed" in s.notice, (s.review, s.notice)
+            assert "blocked" not in log.read_text()
+            print("PASS  Spoken control number located Subject and expired on a document change", flush=True)
         else:
             wait(lambda: label in d.identity({"op":"key"})[1].casefold(), s)
             s.submit("List windows")

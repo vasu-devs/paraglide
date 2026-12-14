@@ -22,6 +22,8 @@ class Film(unittest.TestCase):
             self.assertEqual(seconds(words), 950.)
         self.assertEqual(seconds("1 hour, 4 minutes and 9.5 seconds"), 3849.5)
         self.assertEqual(seconds("01:02:03.25"), 3723.25)
+        self.assertEqual(seconds("nine hundred and fifty seconds"), 950.)
+        self.assertEqual(seconds("twenty-three minutes and fifty-nine seconds"), 1439.)
         self.assertEqual(timecode(3599.9999), "01:00:00.000")
         self.assertEqual(timecode(950), "15:50.000")
         for text in ("15:61", "-2", "1:200:00", "00:00:60", "12 seconds and", "nan", ""):

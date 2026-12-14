@@ -115,7 +115,7 @@ with desktop(sys.executable, str(root/"tests/controlled_app.py"), str(log)):
     drain()
     assert not any(row[0] == "press" for row in records())
     assert guest.preview is None and session.worker is None
-    approved("click at 22 55")
+    approved("click at twenty-two percent, fifty-five percent")
     wait(lambda: ["press", 1, 225, 351] in records())
     approved("right-click at 520 380 pixels")
     wait(lambda: ["release", 3, 520, 380] in records())

@@ -116,6 +116,17 @@ def run(options, cases, audio=None):
         if audio:
             from voice_vision import start
             speak = start(s, wait, audio)
+            for case, expected in (
+                    ("grid", {"op": "click", "points": [240, 260]}),
+                    ("shortcut", {"op": "key", "keys": ["Control_L", "Shift_L", "s"]})):
+                speak(case)
+                wait(lambda: s.review or s.worker is None)
+                actual = desk.preview[2] if desk.preview else None
+                assert s.review and actual == expected, (s.review, s.notice, actual)
+                s.respond(False)
+                wait(lambda: not s.review and not s.worker)
+                assert not desk.preview and not blocked
+                print("PASS  Heard and declined", case, actual, flush=True)
         for case in cases:
             text = {"tap": "Click the yellow circle",
                     "moved": "Click the yellow circle",

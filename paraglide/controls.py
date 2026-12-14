@@ -7,6 +7,7 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from .intent import Command, Problem
+from .numerals import number_words
 
 
 class NotFound(Problem):
@@ -16,6 +17,14 @@ class NotFound(Problem):
 def norm(text: str) -> str:
     value = unicodedata.normalize("NFKC", text).casefold().strip()
     return " ".join(value.replace("…", "").split()).rstrip(":")
+
+
+def control_number(target: str) -> int | None:
+    """Use the same identifier grammar for selection and stale-number checks."""
+    match = re.fullmatch(r"(?:# ?|number )(.+)", norm(target))
+    if match and re.fullmatch(r"[0-9]{1,4}", digits := number_words(match[1])):
+        return int(digits)
+    return None
 
 
 def short(text: str, length: int = 70) -> str:
@@ -140,8 +149,8 @@ class Snapshot:
                 choices = [n for n in candidates if n.focused]
                 if not choices and len(candidates) == 1:
                     choices = candidates
-        elif m := re.fullmatch(r"(?:#|number\s+)(\d+)", key):
-            choices = [n for n in candidates if n.id == int(m[1])]
+        elif (number := control_number(command.target)) is not None:
+            choices = [n for n in candidates if n.id == number]
         else:
             choices = [n for n in candidates if norm(n.name) == key]
             if not choices and command.op in {"fill", "append", "format"} and key in FIELD_NAMES:

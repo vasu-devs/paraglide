@@ -11,9 +11,9 @@ Start `./bin/paraglide` and click the instruction field. If the bar is folded, c
 | List windows | List accessible window titles |
 | Use Draft editor | Pin that window by name, even when you type into the overlay |
 | Use active window | Choose the current application again |
-| Show controls | Label up to 40 visible, actionable controls on this monitor |
+| Show controls · Show the controls | Label up to 40 visible, actionable controls on this monitor |
 | Circle Send · Point to Subject · Highlight Priority | Locate a control without changing it |
-| Click number 7 · Click #7 | Use a number from the most recent inspection |
+| Click number seven · Click #7 | Use a number from the most recent inspection. A change of window or document title clears the numbers |
 | Click Priority · Set Zoom to 72 | Activate a control or set a numeric value |
 | Set Subject to "We leave at nine" | Replace a field |
 | Type "Hi!" in Message · Append " See you soon." to Message | Replace text or add to the end |
@@ -41,6 +41,7 @@ Use `./bin/paraglide control` to pick a trusted native app. The picker reads gra
 | Show grid · Hide grid | Overlay percentage guides |
 | Find text Drawing board · Click text Drawing board | Locate a unique phrase in the active window, or propose a click with a preview |
 | Click at 30 55 · Double click at 40 25 | Left click at percentages from the top left |
+| Click at thirty percent, fifty percent | Give coordinates in words after “at”, “to” or “from”. Say both positions together |
 | Right click at 242 340 px · Middle click at 25 75 | Specify exact pixels with a trailing px or pixels |
 | Drag from 10 40 to 72 50 | Press the left button, move along the line, then release |
 | Move to 30 45 · Scroll down | Move the virtual pointer or send three wheel steps |
@@ -181,7 +182,7 @@ Camera mode requires a local V4L2 device. **Use camera** opens a confirmation. E
 | `--device` | `cpu` | Use `cuda` only with a compatible GPU and libraries |
 | `--threads` | `2` | Speech CPU threads, from 1 to 8 |
 | `--beam` | `3` | Decoder beam size, from 1 to 8 |
-| `--pause` | `288`, video `1472` | Milliseconds of silence to finish a phrase. Raise it if a sentence splits early |
+| `--pause` | `288`, control `448`, video `1472` | Milliseconds of silence to finish a phrase. Raise it if a sentence splits early |
 | `--model` | off | Enable a trusted loopback Ollama model for indirect requests |
 | `--local` | off | Start a temporary Ollama server for one installed model |
 | `--model-device` | `auto` | For `--local`, use automatic GPU selection or restrict it to `cpu` |

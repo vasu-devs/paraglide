@@ -149,7 +149,7 @@ def parse(original: str) -> Command:
     # through to a planner that might lose the negation.
     if match(r"(?:(?:no|wait|hold on)[, ]+)?(?:do not|don['’]t|never)\s+.+"):
         return Command("stop")
-    if low in QUIT:
+    if re.sub(r"[, ]+please$", "", low) in QUIT:
         return Command("quit")
     if low in {"help", "?", "what can you do", "examples", "show help"} or raw == "?":
         return Command("help")
@@ -222,8 +222,9 @@ def parse(original: str) -> Command:
         return Command("append", "Body", "\n\n"+unquote(m[1]))
     if m := match(r"(?:use|target|work in|work with|switch to) (.+)"):
         return Command("use", unquote(m[1]))
-    if low in {"inspect", "show controls", "list controls", "show targets", "show numbers",
-               "number the controls", "what do you see", "what's on my screen", "what is on my screen"}:
+    if (match(r"(?:show|list) (?:the )?(?:controls|targets|numbers)")
+            or low in {"inspect", "number the controls", "what do you see",
+                       "what's on my screen", "what is on my screen"}):
         return Command("inspect")
     if m := match(r"(circle|highlight|outline|box|point to|show me|where is|where's|find|locate|mark|read|watch) (?:the )?(.+)"):
         verb = m[1].lower()
@@ -267,7 +268,7 @@ def parse(original: str) -> Command:
 def voice_text(text: str, wake: str = "") -> str:
     value = text.strip()
     interrupt = strip_intro(value).casefold().rstrip(" .!?,")
-    if re.sub(r"[, ]+please$", "", interrupt) in STOP or value.casefold().rstrip("!.?") in QUIT:
+    if re.sub(r"[, ]+please$", "", interrupt) in STOP | QUIT:
         return value
     if wake:
         m = re.match(r"^(?:hey[, ]+)?"+re.escape(wake)+r"(?:\b[, .!?]*)", value, re.I)
