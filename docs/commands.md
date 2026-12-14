@@ -242,7 +242,14 @@ On [layer-shell](https://wmww.github.io/gtk-layer-shell/) v4 or newer, the overl
 
 On Hyprland, `hyprctl` supplies the active window's position. `--monitor 0` selects the first GTK monitor. Other Wayland sessions may withhold global coordinates or report offsets, especially with multiple displays. Keep the target on the same monitor. A screen mark is a snapshot of the position when requested. Repeat **Show controls** after scrolling or resizing.
 
-To bind a compositor shortcut yourself, choose an unused combination in your Hyprland config. For example, after installing the launcher you can adapt these two lines.
+After installing the launcher, you can choose two unused shortcuts in your Hyprland config. For [Lua configurations](https://wiki.hypr.land/configuring/core/binds/), adapt these lines.
+
+~~~lua
+hl.bind("SUPER + SHIFT + G", hl.dsp.exec_cmd("~/.local/bin/paraglide toggle"))
+hl.bind("SUPER + SHIFT + Escape", hl.dsp.exec_cmd("~/.local/bin/paraglide stop"))
+~~~
+
+For older Hyprland configurations that use `bind =`, the equivalent is below.
 
 ~~~ini
 bind = SUPER SHIFT, G, exec, ~/.local/bin/paraglide toggle

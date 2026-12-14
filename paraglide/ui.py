@@ -398,9 +398,10 @@ class Overlay:
         if self.viewer:
             return self.viewer.draw(cr)
         if not s.review and not s.notice:
-            p.paint_scene(cr, s.scene.state, w, h, top)
+            header = (self.bar/2, 179) if s.editor else (58, 104)
+            p.paint_scene(cr, s.scene.state, w, h, top, header=header)
             if s.aim:
-                p.paint_mark(cr, s.aim, w, h)
+                p.paint_mark(cr, s.aim, w, h, header)
         p.canopy(cr, x, 42, 66+4*s.level, s.level)
         p.surface(cr, x-58, 69, 116, 35, 18, "#E7F3F5", .91)
         p.write(cr, s.caption(), x-14, 86.5, 12, p.INK, width=78, weight=600)

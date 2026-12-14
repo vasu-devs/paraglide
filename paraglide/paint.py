@@ -159,7 +159,23 @@ def arrow(cr, ax, ay, bx, by, col, width=3):
             line(cr, bx, by, bx-14*cos(theta+delta), by-14*sin(theta+delta), stroke, thickness)
 
 
-def paint_mark(cr, mark, width, height):
+def label_position(cx, cy, label_w, width, height, header=None):
+    """Keep an automatic label readable without moving the outlined control."""
+    margin = label_w/2 + 6
+    cx = min(width-margin, max(margin, cx))
+    cy = max(22, min(height-22, cy))
+    if header:
+        half, bottom = header
+        distance = half + label_w/2 + 12
+        if cy-17 < bottom+8 and abs(cx-width/2) < distance:
+            if distance + margin <= width/2:
+                cx = width/2 + (distance if cx >= width/2 else -distance)
+            else:
+                cy = min(height-22, bottom+28)
+    return cx, cy
+
+
+def paint_mark(cr, mark, width, height, header=None):
     x, y, w, h = (v*factor for v, factor in zip(mark.box, (width, height, width, height)))
     cr.save()
     cr.set_line_join(cairo.LINE_JOIN_ROUND)
@@ -195,18 +211,18 @@ def paint_mark(cr, mark, width, height):
         if mark.text:
             size = layout(cr, mark.text, 14, 600, width=210).get_pixel_size()
             label_w = size[0]+26
-            mid = x+w/2
-            cx = min(width-label_w/2-6, max(label_w/2+6, mid))
+            cx = x+w/2
             cy = y-40 if y > 85 else y+h+40
             if mark.kind == "label":
                 cy = y+h/2
             if mark.kind == "point":
                 right = x+w+label_w+90 < width
                 cx = x+w+65+label_w/2 if right else x-65-label_w/2
-                cx = min(width-label_w/2-6, max(label_w/2+6, cx))
                 cy = y+h/2 + (-54 if y > 105 else 54)
+            cx, cy = label_position(cx, cy, label_w, width, height,
+                                    None if mark.kind == "label" else header)
+            if mark.kind == "point":
                 arrow(cr, cx, cy, x+w+5 if right else x-5, y+h/2, col)
-            cy = max(22, min(height-22, cy))
             surface(cr, cx-label_w/2, cy-17, label_w, 34, 17, INK)
             write(cr, mark.text, cx, cy, 14, PAPER, width=210, weight=600)
     cr.restore()
@@ -298,7 +314,7 @@ def paint_tree(cr, tree, w, h, top):
               weight=600, width=bw-17, lines=2 if bh >= 46 else 1)
 
 
-def paint_scene(cr, state, w, h, top=128, now=None):
+def paint_scene(cr, state, w, h, top=128, now=None, *, header=None):
     now = now or datetime.datetime.now()
     if state.grid:
         cr.save()
@@ -334,6 +350,6 @@ def paint_scene(cr, state, w, h, top=128, now=None):
                 dot(cr, bx+28, y, 6.5, INK)
             write(cr, name, bx+49, y, 15, ICE if done else PAPER, center=False, width=panel_w-62)
     for mark in state.marks:
-        paint_mark(cr, mark, w, h)
+        paint_mark(cr, mark, w, h, header)
     if state.text:
         bubble(cr, state.text, w/2, top, min(w-28, max(520, w*.60)), state.ink, state.paper, state.scale)

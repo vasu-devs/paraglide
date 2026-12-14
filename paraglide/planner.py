@@ -126,6 +126,8 @@ def window_pixels(snap: Snapshot, screen: Rect):
             if not active():
                 raise Problem("Window changed during capture. Try again.")
             image = Image.open(BytesIO(raw))
+            if image.size != (r.w, r.h):
+                raise Problem("The captured window size changed. Check the display scale and try again.")
             image.load()
         except (OSError, subprocess.SubprocessError):
             raise Problem("Window capture failed. Check grim and compositor permissions.") from None

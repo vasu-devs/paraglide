@@ -3,7 +3,7 @@
 Run via tests/replay.py --pipewire. This uses a private mount, device,
 process, network and runtime namespace with only a virtual mono loopback.
 """
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import json
 import os
 from pathlib import Path
@@ -16,6 +16,24 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = "/usr/bin/python3"
+
+
+def audio_mounts(wav, model, venv):
+    argv = ["--ro-bind", str(wav), "/input.wav", "--ro-bind", str(venv), "/voice"]
+    interpreter = venv/"bin/python"
+    # uv often creates the virtualenv from an interpreter under the home directory.
+    if interpreter.is_symlink() and not interpreter.resolve().is_relative_to("/usr"):
+        base = (interpreter.parent/os.readlink(interpreter)).parent.parent
+        if not (base/"bin").is_dir() or not (base/"lib").is_dir() or base == Path("/"):
+            raise SystemExit("Use a voice environment with a dedicated interpreter prefix.")
+        argv += ["--ro-bind", str(base.resolve()), str(base)]
+    # Model cache snapshots typically contain symlinks to ../../blobs.
+    for name in ("model.bin", "vocabulary.txt", "vocabulary.json", "tokenizer.json",
+                 "preprocessor_config.json", "config.json"):
+        path = Path(model, name)
+        if path.is_file():
+            argv += ["--ro-bind", str(path.resolve()), "/weights/"+name]
+    return argv
 
 
 def isolated(wav, model, venv):
@@ -36,21 +54,8 @@ def isolated(wav, model, venv):
                 "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib64", "/lib64",
                 "--ro-bind", str(ROOT/"paraglide"), "/app/paraglide",
                 "--ro-bind", str(ROOT/"tests"), "/app/tests",
-                "--ro-bind", str(wav), "/input.wav", "--ro-bind", str(venv), "/voice",
                 "--chdir", "/app"]
-        interpreter = venv/"bin/python"
-        # uv often creates the virtualenv from an interpreter under the home directory.
-        if interpreter.is_symlink() and not interpreter.resolve().is_relative_to("/usr"):
-            base = (interpreter.parent/os.readlink(interpreter)).parent.parent
-            if not (base/"bin").is_dir() or not (base/"lib").is_dir() or base == Path("/"):
-                raise SystemExit("Use a voice environment with a dedicated interpreter prefix.")
-            argv += ["--ro-bind", str(base.resolve()), str(base)]
-        # Model cache snapshots typically contain symlinks to ../../blobs.
-        for name in ("model.bin", "vocabulary.txt", "vocabulary.json", "tokenizer.json",
-                     "preprocessor_config.json", "config.json"):
-            path = Path(model, name)
-            if path.is_file():
-                argv += ["--ro-bind", str(path.resolve()), "/weights/"+name]
+        argv += audio_mounts(wav, model, venv)
         argv += [PY, "tests/headless.py", PY, "tests/pipewire.py", "--child"]
         subprocess.run(argv, check=True, timeout=70)
 
@@ -75,32 +80,17 @@ context.modules = [
 """
 
 
-def child():
-    home = Path.home()
-    if not (ROOT == Path("/app") and home.name.startswith("paraglide-test-") and
-            os.getenv("GDK_BACKEND") == "broadway" and str(home) == os.getenv("XDG_RUNTIME_DIR") and
-            not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY") and
-            not any(Path(p).exists() for p in ("/dev/snd", "/dev/input", "/run/user"))):
-        raise SystemExit("Only run inside the isolated device namespace.")
+@contextmanager
+def loopback(wait):
     from headless import service
-    from replay import actions
-    from paraglide.cli import parse_args
-    from paraglide.ui import GLib, Overlay
-
-    os.environ.update(PIPEWIRE_RUNTIME_DIR=str(home), PIPEWIRE_REMOTE="pipewire-0",
-                      PARAGLIDE_VOICE_ENV="/voice", OMP_NUM_THREADS="2", OPENBLAS_NUM_THREADS="1")
+    home = Path.home()
+    if (ROOT != Path("/app") or not home.name.startswith("paraglide-test-")
+            or str(home) != os.getenv("PIPEWIRE_RUNTIME_DIR")
+            or any(Path(p).exists() for p in ("/run/user", "/dev/snd", "/dev/input"))):
+        raise SystemExit("Audio checks need a private runtime and no physical devices.")
     config = home/"pipewire/pipewire.conf.d"
     config.mkdir(parents=True)
     (config/"90-test.conf").write_text(LOOPBACK)
-
-    def wait(check, timeout=8):
-        end = time.monotonic()+timeout
-        while not check():
-            for _ in range(40):
-                if not GLib.MainContext.default().iteration(False):
-                    break
-            assert time.monotonic() < end, check
-            time.sleep(.012)
 
     def nodes():
         graph = subprocess.check_output(["pw-dump"], timeout=4)
@@ -122,6 +112,35 @@ def child():
                    if n.get("media.class") == "Audio/Sink")
         assert manager.poll() is None
         print("PASS  Private PipeWire graph contains only the virtual source and sink", flush=True)
+        yield recording
+    assert pipewire.poll() is not None and manager.poll() is not None
+
+
+def child():
+    home = Path.home()
+    if not (ROOT == Path("/app") and home.name.startswith("paraglide-test-") and
+            os.getenv("GDK_BACKEND") == "broadway" and str(home) == os.getenv("XDG_RUNTIME_DIR") and
+            not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY") and
+            not any(Path(p).exists() for p in ("/dev/snd", "/dev/input", "/run/user"))):
+        raise SystemExit("Only run inside the isolated device namespace.")
+    from headless import service
+    from replay import actions
+    from paraglide.cli import parse_args
+    from paraglide.ui import GLib, Overlay
+
+    os.environ.update(PIPEWIRE_RUNTIME_DIR=str(home), PIPEWIRE_REMOTE="pipewire-0",
+                      PARAGLIDE_VOICE_ENV="/voice", OMP_NUM_THREADS="2", OPENBLAS_NUM_THREADS="1")
+
+    def wait(check, timeout=8):
+        end = time.monotonic()+timeout
+        while not check():
+            for _ in range(40):
+                if not GLib.MainContext.default().iteration(False):
+                    break
+            assert time.monotonic() < end, check
+            time.sleep(.012)
+
+    with loopback(wait) as recording:
         window = Overlay(None, parse_args(["listen", "--speech-model", "/weights"]))
         session = window.session
         events, stages, levels, errors, heard = [], [], [], [], []
@@ -163,7 +182,6 @@ def child():
             print("PASS  Mute removed the recording stream and stopped the speech worker", flush=True)
         finally:
             session.stop(force=True)
-    assert pipewire.poll() is not None and manager.poll() is not None
 
 
 if __name__ == "__main__" and sys.argv[1:] == ["--child"]:

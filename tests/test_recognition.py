@@ -1,10 +1,11 @@
 """Opt-in text targeting and image-input boundaries."""
+from io import BytesIO
 import unittest
 from unittest.mock import patch
 
 from paraglide.controls import Rect, Snapshot, Target
 from paraglide.intent import Command, Problem, parse
-from paraglide.planner import Planner, allowed_actions, checked_box, parse_step, visual_targets
+from paraglide.planner import Planner, allowed_actions, checked_box, parse_step, visual_targets, window_pixels
 from paraglide.recognition import image_gesture, match_words
 
 
@@ -21,6 +22,17 @@ class Recognition(unittest.TestCase):
         self.assertEqual(parse('Click text "Flight number"'), Command("ocr", "click", "Flight number"))
         self.assertEqual(parse("Click Flight"), Command("click", "Flight"))
         self.assertEqual(parse("Find text Fare").op, "ocr")
+
+    def test_mismatched_capture_size(self):
+        from PIL import Image
+        wm = {"pid": 40, "title": "App", "at": [60, 90], "size": [101, 201]}
+        buf = BytesIO()
+        Image.new("RGB", (202, 402)).save(buf, format="PNG")
+        with patch.dict("os.environ", WAYLAND_DISPLAY="test-only"), \
+                patch("paraglide.desktop.hypr_window", return_value=wm), \
+                patch("paraglide.planner.subprocess.check_output", return_value=buf.getvalue()), \
+                self.assertRaisesRegex(Problem, "display scale"):
+            window_pixels(self.snap, Rect(0, 0, 1920, 1080))
 
     def test_uncertain(self):
         for words in (self.sample+self.sample, self.sample.replace("95.1", "38.3"),

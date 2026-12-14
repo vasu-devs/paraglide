@@ -57,6 +57,16 @@ Excalidraw 0.18.1 loaded each real export in a disconnected WebKit instance. Its
 
 The images show ParaGlide's own transparent GTK surface. The reply images come from paced voice replay. The clock, live diagram, approval and input screenshots in the guide come from the GTK interaction run. The repository contains no video frames or recorded audio.
 
+### Hyprland on the laptop
+
+The [nested display test](../CONTRIBUTING.md#nested-hyprland) used Hyprland 0.57.2 on CachyOS with one 1280 × 800 virtual output, a render device and no physical input devices. At both 100% and 125% scaling, the layer-shell overlay changed colour and size, drew a ticking clock and kept focus on a separate GTK form. The form returned an exact Unicode field edit. Its password field blocked vision. A separate, fresh instance of Meld exposed its Folder control and allowed a window-only capture measuring 1216 × 736 and 960 × 576 logical pixels respectively.
+
+The first run revealed a label under the microphone. The test now checks both the outline over the actual field and the visible label beside the microphone. This is a compositor screenshot of the disposable test form. Its password field contains test characters.
+
+<img src="images/hyprland.png" width="760" alt="A labelled Subject field under the running ParaGlide overlay on an isolated Hyprland desktop">
+
+At 125% scaling, the [rapid directions](https://www.youtube.com/watch?v=suIHOhNhgao&t=486s) also ran through a virtual PipeWire source, the normal recorder, CPU transcription and the installed compositor. All eleven buttons in the GTK form fired in the expected order with `--hands-free`. Muting closed the recording stream. The test used no audio hardware, personal configuration or open desktop windows.
+
 ### Application checks
 
 - **Rock, paper, scissors** · The [recorded game](https://www.youtube.com/watch?v=suIHOhNhgao&t=773s) ran from 12:53 to 13:09 in GTK with a manually chosen play area. The first round registered paper against scissors, 0–1. Overlapping hands made the second throw ambiguous. The score stayed at 0–1 until an explicit **Score right** brought it to 0–2. In another run, synthetic speech supplied both signs for the missed round. Whisper decoded the correction, the scoreboard calculated the same 0–2 result and the label identified the manual entry. A separate vision-model trial produced false positives during setup, so the scorer does not use that model. In a separate reel made with public MediaPipe examples, three wins and one draw were exact. A pose swap without a release and an unrelated pointing gesture did not score. A generated video feed tested approval, denial, expiry, stopping and clearing the preview with the camera adapter replaced.
@@ -91,4 +101,4 @@ See [the reproduction commands](../CONTRIBUTING.md) and [the current Linux check
 | [Live illustration](https://www.youtube.com/watch?v=suIHOhNhgao&t=614s) | The map extracts short lists and explicit relationships. Other discussions, live collaboration and synchronisation with an open Excalidraw tab are unverified. |
 | [Media and camera](https://www.youtube.com/watch?v=suIHOhNhgao&t=705s) | Search ranks a sample of the selected video. Short or absent shots can produce misleading results. Physical camera capture is unverified. The second recorded throw needed a manual correction. Lighting, viewing angle and overlapping hands affect recognition. |
 | [Illustrator](https://www.youtube.com/watch?v=suIHOhNhgao&t=835s) and [video editing](https://www.youtube.com/watch?v=suIHOhNhgao&t=1095s) | The clock uses a GTK overlay and SVG export. The single-clip editor uses FFmpeg. Native Adobe project manipulation, speaker isolation, physical speaker playback and multi-track timelines are unverified. |
-| Other desktops and model configurations | A live Hyprland session, real multi-monitor alignment, visually complex third-party apps, unrelated websites, other accessibility toolkits and arbitrary local models haven't been verified. |
+| Other desktops and model configurations | The tests used a clean, nested Hyprland session. Personal desktop settings, physical multi-monitor alignment, visually complex third-party apps, unrelated websites, other accessibility toolkits and arbitrary local models haven't been verified. |

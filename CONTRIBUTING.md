@@ -27,6 +27,20 @@ The GTK form and WebKit document have no mail transport. Their Send buttons upda
 
 The private desktop checks require Xvfb, Openbox, python-xlib, Tesseract with English data and Pillow. The read-only `runtime.py` check blocks all input and also checks Meld and GNOME Text Editor if installed. The full `control.py` check runs under headless Sway with no host display and additionally needs Mousepad. It verifies actual GTK events in a child X server, the pixels left by a drag, local word recognition, portable Unicode text on disk, review handling and process cleanup. Run it on a disposable test machine. Do not change the peer-identity check or point a test at your desktop.
 
+## Nested Hyprland
+
+On Arch or CachyOS you can exercise the installed compositor at 100% and 125% scaling. The optional check builds one temporary Wayland test host with an empty seat. It runs a separate Hyprland session inside bubblewrap. It uses a GPU render device. There is no connection to your open desktop, network, physical keyboard, mouse, sound card or camera.
+
+This needs a C compiler, pkg-config, wlroots 0.20 headers, Wayland development files, bubblewrap with user namespaces, Hyprland with Lua configuration and `start-hyprland`, grim, Pillow and the GTK dependencies. It was tested with Hyprland 0.57.2. If Meld is installed, the test also inspects a fresh Meld window.
+
+Use the render node for your GPU. The example below is for a single NVIDIA device. Omit `--nvidia /dev/nvidia0` when using a Mesa driver. Never supply a modesetting card or run as root.
+
+~~~sh
+/usr/bin/python3 -I tests/hyprland.py --render-node /dev/dri/renderD128 --nvidia /dev/nvidia0
+~~~
+
+Add `--frames /tmp/new-test-folder` to save screenshots of the synthetic form to a new folder. Add `--reference /path/to/reference.mp4` for the rapid direction replay using the local `base.en` speech setup, FFmpeg and the isolated PipeWire tools described below. Only the second scale runs audio. That test turns on hands-free mode for a local button panel and checks the panel's event log after muting.
+
 ## Optional checks
 
 ~~~sh
