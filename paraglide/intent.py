@@ -207,19 +207,24 @@ def parse(original: str) -> Command:
     return Command("ask", text=original.strip())
 
 
+def voice_text(text: str, wake: str = "") -> str:
+    value = text.strip()
+    if value.casefold().rstrip("!.?") in STOP | QUIT:
+        return value
+    if wake:
+        m = re.match(r"^(?:hey[, ]+)?"+re.escape(wake)+r"(?:\b[, .!?]*)", value, re.I)
+        if not m:
+            return ""
+        value = value[m.end():]
+    value = re.sub(r"^(?:(?:um|uh|oh|yeah|cool|great|okay|ok|that's great)\b[, .!]+)+", "", value, flags=re.I)
+    return value
+
+
 def spoken(text: str, wake: str = "") -> list[Command]:
     """Isolate safe visual follow-ups in conversation. Never mine sentences
     for actions in other apps. A wake phrase, when set, gates every new turn.
     """
-    value = text.strip()
-    if value.casefold().rstrip("!.?") in STOP | QUIT:
-        return [parse(value)]
-    if wake:
-        m = re.match(r"^(?:hey[, ]+)?"+re.escape(wake)+r"(?:\b[, .!?]*)", value, re.I)
-        if not m:
-            return []
-        value = value[m.end():]
-    value = re.sub(r"^(?:(?:um|uh|oh|yeah|cool|great|okay|ok|that's great)\b[, .!]+)+", "", value, flags=re.I)
+    value = voice_text(text, wake)
     if not value:
         return []
     if re.fullmatch(r"(?:hey\b[^?!.]{0,35}[, ]+)?(?:can|could) you hear me(?: now)?[.? !]*", value, re.I):

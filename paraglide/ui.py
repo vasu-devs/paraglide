@@ -36,6 +36,10 @@ CSS = b"""
 }
 #pg-window entry selection { color: #10242b; background-color: #c5e6eb; }
 #pg-window entry placeholder { color: #b6cace; }
+#pg-window headerbar, #pg-window headerbar * {
+  background-color: #10242b;
+  color: #c5e6eb;
+}
 #pg-window button { border-radius: 20px; }
 #pg-window button:hover { background-color: rgba(112, 179, 194, 0.15); }
 #pg-window button:focus, #pg-window entry:focus {
@@ -90,13 +94,17 @@ class Overlay:
             raise
 
     def _build(self, app, config):
+        if config.video:
+            from .film import probe
+            source = probe(config.video)
         if config.web:
             from .web import WebWindow
             self.session.web = WebWindow(app, config.web, self.session.stop)
         self.window = Gtk.ApplicationWindow(application=app) if app else Gtk.Window()
         self.window.set_name("pg-window")
-        private = bool(self.session.desk)
-        self.window.set_title("ParaGlide · Private desktop" if private else "ParaGlide")
+        private = bool(self.session.desk or config.video)
+        title = "ParaGlide · Private desktop" if self.session.desk else "ParaGlide"
+        self.window.set_title("ParaGlide · "+source.path.name if config.video else title)
         self.window.set_decorated(private)
         self.window.set_resizable(False)
         self.window.set_skip_taskbar_hint(not private)
@@ -154,13 +162,16 @@ class Overlay:
         self.window.add(self.fixed)
         self.canvas = Gtk.DrawingArea()
         self.canvas.connect("draw", self.draw)
-        if private:
+        if config.video:
+            from .video import VideoViewer
+            self.viewer = self.session.video = VideoViewer(self, source)
+        elif self.session.desk:
             from .viewer import Viewer
             self.viewer = Viewer(self)
         self.fixed.put(self.canvas, 0, 0)
         self.widgets = {}
         self.entry = Gtk.Entry()
-        self.entry.set_placeholder_text("What should I do?")
+        self.entry.set_placeholder_text("Seek, trim or adjust the video" if config.video else "What should I do?")
         self.entry.set_max_length(4000)
         self.entry.set_has_frame(False)
         self.entry.get_accessible().set_name("Instruction")
@@ -191,7 +202,9 @@ class Overlay:
             self.session.web.open()
         self.window.show_all()
         self.refresh(force=True)
-        self._timer = GLib.timeout_add(40 if private else 200, self.tick)
+        if self.session.video:
+            self.session.video.preview()
+        self._timer = GLib.timeout_add(40 if self.session.desk else 200, self.tick)
 
     def resize(self):
         geo = self.monitor.get_geometry()
@@ -199,7 +212,10 @@ class Overlay:
         # client connects. Use its default logical screen for off-screen runs.
         w, h = geo.width or 1024, geo.height or 768
         self.session.screen = [geo.x, geo.y, w, h]
-        if self.viewer:
+        if self.session.video:
+            w, h = min(1080, w-48), min(780, h-90)
+            self.session.screen = [0, 0, w, h-self.viewer.header]
+        elif self.viewer:
             d = self.session.desk
             self.session.screen = [0, 0, d.width, d.height]
             scale = max(.1, min(1., (w-48)/d.width, (h-92-self.viewer.header)/d.height))

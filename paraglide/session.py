@@ -16,7 +16,7 @@ from pathlib import Path
 from gi.repository import GLib
 
 from .controls import short
-from .intent import LOCAL, Command, Problem, sequence, spoken
+from .intent import LOCAL, Command, Problem, sequence, spoken, voice_text
 from .scene import Mark, Scene, State
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -126,6 +126,7 @@ class Session:
         self.worker = self.voice = None
         self.web = None
         self.desk = None
+        self.video = None
         self.closing_desk = False
         self.closed = False
         self.listening = False
@@ -183,6 +184,8 @@ class Session:
         self.closing_desk = False
         if self.desk:
             self.desk.cancel()
+        if self.video:
+            self.video.cancel()
         self.review = self.status = ""
         self.aim = None
         if self._timer:
@@ -196,12 +199,13 @@ class Session:
     def stop(self, force=False):
         if self.closed:
             return
-        if self.desk and not force:
+        if not force and (self.desk or (self.video and self.video.unsaved)):
             self.interrupt()
             self.disable_voice(wait=True)
             self.editor = False
             self.closing_desk = True
-            self.review = ("End the private desktop and close its apps?\n"
+            self.review = ("Close the video and discard unsaved edits?\nThe original file will stay unchanged."
+                           if self.video else "End the private desktop and close its apps?\n"
                            "Unsaved changes can be lost. Cancel to save your work first.")
             self.refresh()
             return
@@ -262,7 +266,7 @@ class Session:
                     self.editor = False
                     self.refresh()
                     return
-            if source == "speech" and steps[0].op == "ask" and not self.config.model:
+            if source == "speech" and steps[0].op == "ask" and not self.config.model and not self.video:
                 if self.scene.state == State():
                     self.note("I didn't catch a command. Try “help”.", 2)
                 return
@@ -273,6 +277,12 @@ class Session:
                 self.interrupt()
                 self.note("Stopped.", 1.5)
                 return
+            if self.video:
+                if source == "text":
+                    self._speech_cutoff = time.monotonic()
+                raw = voice_text(text, self.config.wake) if source == "speech" else text
+                self.video.submit(raw, source)
+                return
             self.cancel()
             self.note("")
             if source == "text":
@@ -281,7 +291,7 @@ class Session:
             self.turn, self.source = text, source
             self.pending.extend(steps)
             self.next()
-        except Problem as exc:
+        except (OSError, Problem) as exc:
             self.note(str(exc))
 
     def next(self):
@@ -397,7 +407,12 @@ class Session:
                 self.stop(force=True)
             else:
                 self.cancel()
-                self.note("Control stopped. Your app is still open.", 1.5)
+                self.note("Kept the video open." if self.video else "Control stopped. Your app is still open.", 1.5)
+            return
+        if self.video and self.video.pending:
+            previous = self._speech_cutoff
+            self._speech_cutoff = time.monotonic()
+            self.video.respond(yes, previous)
             return
         if not self.worker or not self.review:
             return
@@ -445,7 +460,8 @@ class Session:
             self.level = event["amount"]
         elif kind == "transcript":
             self.decoding = False
-            if event.get("recorded_at", time.monotonic()) > self._speech_cutoff:
+            at = event.get("recorded_at", time.monotonic())
+            if at > self._speech_cutoff or (self.video and self.video.is_cut_followup(event["text"], at)):
                 self.submit(event["text"], source="speech")
         elif kind in {"error", "exit"}:
             self.disable_voice()

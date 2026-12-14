@@ -93,6 +93,29 @@ Export SVG
 
 Use an existing branch name with “includes”, “depends on”, “contains”, “has”, “consists of” or “branches into”. Try “Under Sound, add Headphones”. Live mode understands explicit relationships, skips unrelated conversation and never calls the planner or controls another app. Finish the diagram or say **Stop** before giving other tasks. Diagrams support 14 short labels over six levels with up to five labels per level.
 
+## Video editing
+
+Start `./bin/paraglide --video clip.mp4`. Add `--listen` for voice and `--export-dir /path/to/folder` to choose where new files go. The editor runs local FFmpeg and ffprobe. It accepts ordinary files such as MP4, MOV, MKV and WebM, up to 24 hours, 240 fps and 36 megapixels per frame. Use a trusted source. In video mode commands stay in this workspace. The editor doesn't send your file to a model or operate a separate application.
+
+| Instruction | Effect |
+| --- | --- |
+| Play · Play muted · Pause | Play a scaled preview at up to 15 fps. Space and the play button work too |
+| Seek to 01:25 · Jump forward 3 seconds | Move the playhead. You can also click the timeline |
+| Next frame · Previous frame | Step by the video's average frame interval |
+| Find scenes · Next scene · Previous scene | Detect sharp visual cuts in up to 30 minutes of selected video |
+| Put the playhead at 15 minutes and 50 seconds. Cut there. | Set a single marker in source time |
+| Keep after · Keep before | Retain one side of the current marker |
+| Trim from 00:04.5 to 00:12 | Select a range using the original timestamps |
+| Zoom in · Do ten more · Centre at 65 40 | Change magnification and crop centre by percentage |
+| Set saturation to 130 · Set exposure to 1 | Adjust colour intensity and exposure |
+| Raise audio by 2 · Set volume to -3 dB | Change gain on the first audio stream |
+| Undo · Redo · Reset edits | Revisit up to 64 edits |
+| Export as "First cut" · Open that clip | Review a new MP4 and reopen the last export in the viewer |
+
+The marker alone doesn't remove footage. Inspect the selected range in the export prompt. A spoken cut, trim, reset or choice of side always needs confirmation. An instruction already being decoded as you confirm a cut can propose a separate choice of side. It can't confirm either operation. Video mode defaults to a longer pause of 1,472 ms between spoken instructions. Confirm the number on screen, especially when speaking a timestamp.
+
+Playback uses `pw-play` or `aplay` and stays muted when started with the microphone on. Pause before enabling the microphone if a video is already playing. The preview uses the first picture and audio streams. Exports use H.264 and AAC, even dimensions and one selected range. The clip is re-encoded. Secondary tracks, subtitles, chapters and project timelines are not carried across. Variable frame rates, phone rotation and colour profiles can affect the output. Keep the original. Closing the viewer discards unsaved edit history.
+
 ## Voice and models
 
 `./bin/setup-voice base.en` caches the English model. `./bin/paraglide listen` starts a session with voice on, or toggles voice if a session exists. `--wake Glide` filters incoming instructions. `--hands-free` lets direct, low-impact speech actions such as directional buttons run without review. Leave it off in shared spaces.
@@ -104,7 +127,7 @@ Use an existing branch name with “includes”, “depends on”, “contains�
 | `--device` | `cpu` | Use `cuda` only with a compatible GPU and libraries |
 | `--threads` | `2` | Speech CPU threads, from 1 to 8 |
 | `--beam` | `3` | Decoder beam size, from 1 to 8 |
-| `--pause` | `288` | Milliseconds of silence to finish a phrase. Raise it if a sentence splits early |
+| `--pause` | `288`, video `1472` | Milliseconds of silence to finish a phrase. Raise it if a sentence splits early |
 | `--model` | off | Enable a trusted loopback Ollama model for indirect requests |
 | `--port` | `11434` | Local Ollama port on IPv4 loopback |
 | `--vision` | off | Include a verified active window image in model requests |

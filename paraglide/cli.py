@@ -22,6 +22,7 @@ def parser():
     p.add_argument("--listen", action="store_true", help="Start with the microphone on.")
     p.add_argument("--target", help="Pin an accessible app or window by name.")
     p.add_argument("--web", metavar="HTTPS_URL", help="Work only in a separate, ephemeral WebKit window.")
+    p.add_argument("--video", metavar="FILE", help="Preview, trim and export one local video with FFmpeg.")
     p.add_argument("--monitor", type=int, help="Monitor index, starting at zero.")
     p.add_argument("--compact", action="store_true", help="Use a standalone window instead of a transparent overlay.")
     p.add_argument("--size", default="1280x800", help="Private desktop dimensions, e.g. 1280x800.")
@@ -34,7 +35,7 @@ def parser():
     p.add_argument("--speech-model", default=os.getenv("PARAGLIDE_SPEECH_MODEL", "base.en"))
     p.add_argument("--language", default="en", help="Whisper language code. Use an empty string for auto.")
     p.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
-    p.add_argument("--pause", type=int, default=288, metavar="MS", help="Silence before a new utterance, 160–2000.")
+    p.add_argument("--pause", type=int, metavar="MS", help="Silence before a new utterance, 160–2000.")
     p.add_argument("--beam", type=int, default=3, choices=range(1,9), help="Whisper decoding beam size.")
     p.add_argument("--threads", type=int, default=2, choices=range(1,9), help="CPU threads for the speech decoder.")
     p.add_argument("--wake", default="", metavar="PHRASE", help="Only accept voice instructions prefixed by PHRASE.")
@@ -50,7 +51,11 @@ def parse_args(argv):
         split = argv.index("--")
         argv, application = argv[:split], argv[split+1:]
     args = p.parse_args(argv)
+    if args.pause is None:
+        args.pause = 1472 if args.video else 288
     args.control = application
+    if args.video and (args.web or args.target or args.vision or args.compact or args.action == "control"):
+        p.error("use --video with one local file and no --web, --vision, --compact, --target or control")
     if args.action == "control":
         if not args.control or args.web or args.compact or args.target:
             p.error("use paraglide control [options] -- APP [app arguments] with no --web, --compact or --target")
@@ -116,6 +121,7 @@ def doctor(config):
         missing.append("python-xlib")
     print(f"{'Private control':<19} {'missing ' + ', '.join(missing) if missing else 'available'}")
     print(f"{'Text recognition':<19} {'available' if shutil.which('tesseract') and importlib.util.find_spec('PIL') else 'needs Tesseract and Pillow'}")
+    print(f"{'Video editing':<19} {'available' if shutil.which('ffmpeg') and shutil.which('ffprobe') else 'needs FFmpeg'}")
     if config.check_voice:
         result = subprocess.run([*voice_argv(config), "--load-only"], timeout=90,
                                 env={**os.environ, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"})

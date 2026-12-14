@@ -35,7 +35,7 @@ def transcribe(path, model, pause):
     return [obj for line in output.splitlines() if (obj := json.loads(line))["event"] == "transcript"]
 
 
-def desktop(path, name, model, pause, web=False, frames=None):
+def desktop(path, name, model, pause, web=False, frames=None, video=None):
     """Locate the cached snapshot before disconnecting the desktop and HOME."""
     env = pathlib.Path(os.getenv("PARAGLIDE_VOICE_ENV", ROOT / ".venv-voice"))
     if pathlib.Path(model).is_dir():
@@ -45,6 +45,11 @@ def desktop(path, name, model, pause, web=False, frames=None):
                   "print(download_model(sys.argv[1], local_files_only=True))")
         snapshot = subprocess.check_output([str(env/"bin/python"), "-I", "-c", lookup, model],
                                             text=True, timeout=30).strip()
+    if name == "editing":
+        subprocess.run([sys.executable, str(ROOT/"tests/headless.py"), sys.executable,
+                        str(ROOT/"tests/voice_video.py"), str(video.resolve()), str(path),
+                        snapshot, str(env.resolve()), str(pause)], check=True)
+        return
     subprocess.run([sys.executable, str(ROOT/"tests/headless.py"), sys.executable,
                     str(ROOT/"tests/voice_ui.py"), name, str(path), snapshot, str(pause),
                     str(env.resolve()), "web" if web else "gtk",
@@ -82,8 +87,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=pathlib.Path)
     parser.add_argument("--model", default="base.en")
-    parser.add_argument("--pause", type=int, default=288)
-    parser.add_argument("--sample", choices=[row[0] for row in SAMPLES])
+    parser.add_argument("--pause", type=int)
+    parser.add_argument("--sample", choices=[row[0] for row in SAMPLES]+["editing"])
     parser.add_argument("--desktop", action="store_true",
                         help="Replay at the original speed into a private, offline GTK window.")
     parser.add_argument("--web", action="store_true",
@@ -97,17 +102,20 @@ def main():
         parser.error("Supply a local reference video file.")
     correct = True
     with tempfile.TemporaryDirectory() as tmp:
-        for name, start, duration, expected in SAMPLES:
+        for name, start, duration, expected in SAMPLES+[("editing", 1108, 16, ["cut", "after"])]:
             if args.sample and name != args.sample:
                 continue
+            if name == "editing" and not (args.desktop or args.sample):
+                continue
+            pause = args.pause or (1472 if name == "editing" else 288)
             wav = pathlib.Path(tmp) / (name + ".wav")
             subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-threads", "1",
                             "-ss", str(start), "-t", str(duration), "-i", str(args.video.resolve()),
                             "-vn", "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)], check=True)
-            if args.desktop:
-                desktop(wav, name, args.model, args.pause, args.web, args.frames)
+            if args.desktop or name == "editing":
+                desktop(wav, name, args.model, pause, args.web, args.frames, args.video)
                 continue
-            lines = transcribe(wav, args.model, args.pause)
+            lines = transcribe(wav, args.model, pause)
             result = actions(lines)
             correct &= result == expected
             print(name, "PASS" if result == expected else "MISMATCH", result, flush=True)

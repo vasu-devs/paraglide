@@ -12,6 +12,7 @@ Use the system Python and GTK packages listed in the [README](README.md). For th
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/ui.py /tmp/paraglide-frames
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/launch.py
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/web.py
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/video.py
 /usr/bin/python3 tests/headless.py --wayland
 /usr/bin/python3 tests/headless.py --wayland /usr/bin/python3 tests/control.py
 /usr/bin/python3 -m unittest discover -s tests -v
@@ -19,7 +20,7 @@ Use the system Python and GTK packages listed in the [README](README.md). For th
 
 Run these in order from the repository root as a normal user. The headless harness creates a temporary home, accessibility service, bus and display. It doesn't attach to the desktop. GTK can report an unavailable systemd service or OpenGL acceleration on Broadway. A test passes only when its assertions pass and the process exits successfully.
 
-The GTK form and WebKit document have no mail transport. Their Send buttons update a local receipt. The UI test activates native widgets programmatically. The Wayland test uses a headless compositor, reads compositor pixels and checks that the fixture keeps focus. No test needs microphone access or global keyboard or pointer injection.
+The GTK form and WebKit document have no mail transport. Their Send buttons update a local receipt. The UI test activates native widgets programmatically. The video test needs FFmpeg with libx264 and AAC, and Pillow. It uses a generated pattern and reads the decoded sound into a temporary file. The Wayland test uses a headless compositor, reads compositor pixels and checks that the fixture keeps focus. No test needs microphone access or global keyboard or pointer injection.
 
 The private desktop check requires Xvfb, Openbox, python-xlib, Mousepad, Tesseract with English data and Pillow. It runs under headless Sway with no host display. It verifies actual GTK events in a child X server, the pixels left by a drag, local word recognition, portable Unicode text on disk, review handling and process cleanup. Run it on a disposable test machine. Do not change the peer-identity check or point a test at your desktop.
 
@@ -41,7 +42,7 @@ To replay the reference, supply a local video you are entitled to use. The tests
 /usr/bin/python3 tests/replay.py /path/to/reference.mp4 --web
 ~~~
 
-Keep the original broadcast timeline. The first command after setup tests decoding and command order. The second feeds the same audio at its original speed through the GTK session and a real fixture. The third checks the page's received arrow events. See [what the measurements mean](docs/evidence.md).
+Keep the original broadcast timeline. The first command after setup tests decoding and command order. The second feeds the same audio at its original speed through the GTK session and a real fixture, then checks two reviewed edits in memory. Use `--sample editing` to isolate the fourth clip. The third checks the page's received arrow events. See [what the measurements mean](docs/evidence.md).
 
 ## How the project fits together
 
@@ -52,5 +53,6 @@ Keep the original broadcast timeline. The first command after setup tests decodi
 - `controls.py` checks capabilities, ambiguity and consent. `desktop.py` talks to Linux accessibility. `web.py` and `page.js` provide an optional window with a fixed set of page actions.
 - `planner.py` is the only model adapter. The output is validated before any step is considered.
 - `actions.py` parses private input. `desk.py` owns the virtual display and `viewer.py` mirrors it in GTK.
+- `film.py` holds the edit history and allowed effects. `media.py` runs cancellable FFmpeg processes and `video.py` owns the timeline viewer and reviews.
 
 For a change, supply a minimal reproduction, the actual result, the affected desktop and toolkit versions, and what remains unverified. Add a failing test before changing a safety check. Include only your own anonymised screenshots and fixtures. Never commit model weights or parts of the reference video.

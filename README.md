@@ -92,6 +92,16 @@ This creates a separate X server, clipboard, session bus and app profile. Apps s
 
 **Open-ended requests.** Run a trusted local [Ollama](https://ollama.com/) server with a locally installed model that supports structured output. Start ParaGlide with `./bin/paraglide --model qwen2.5:3b-instruct`. Try “Point out where the recipient's email address belongs.” Every model-proposed change needs your approval. Active-window images require a separate `--vision` opt-in and a vision-capable model. Read [what gets shared](SECURITY.md) first.
 
+## Edit a video
+
+Install FFmpeg with H.264 and AAC support. Open a local clip in the built-in viewer.
+
+~~~sh
+./bin/paraglide --video "/path/to/clip.mp4" --listen
+~~~
+
+Try **Next scene**, **Cut here**, **Keep after**, **Zoom in**, **Saturation 130** and **Export as First cut**. A spoken cut shows its timestamp for review. The editor previews changes in memory. An approved export writes a new MP4 without replacing an existing file. See [the editing guide](docs/commands.md#video-editing).
+
 ## Stop or steer
 
 Give a new command to interrupt a task. While the overlay has focus, **Esc** cancels and a second **Esc** within 650 ms exits. **Ctrl+M** toggles voice. The launcher can control the running session from a terminal or a compositor shortcut.
@@ -107,7 +117,7 @@ Set launch options on the first invocation. Stop the existing session before cha
 
 ## Scope
 
-The full overlay targets Wayland compositors with layer-shell and composited X11. Other desktops get a compact window. Screen positioning depends on what the compositor and app expose. Annotations use ParaGlide's own drawing surface. The camera, general autonomous gameplay and native editing of arbitrary design or video projects are outside this release.
+The full overlay targets Wayland compositors with layer-shell and composited X11. Other desktops get a compact window. Screen positioning depends on what the compositor and app expose. Annotations use ParaGlide's own drawing surface. The camera, general autonomous gameplay and importing arbitrary design or editing projects are outside this release.
 
 This is an early release. Review the target and contents before approving an action. Cancellation can't reverse an action already delivered to another app. See [the evidence](docs/evidence.md) before relying on it for a workflow.
 
