@@ -163,6 +163,8 @@ Setup uses uv, curl and Python 3.12. It installs a separate environment, includi
 2. Start scoring. Hold both signs steady for about one second. A win or draw requires four consistent samples over at least 490 ms. The recognizer uses hand poses and relative finger extension. It can't tell whether a throw was intentional.
 3. Take both hands completely out of view for a second to unlock the next round. Use **Score left**, **Score right**, **Draw** or **Undo round** to correct the last result. **Reset scores** asks first and keeps the names. Nothing is saved on exit.
 
+When a throw is missed, try **Record left scissors and right rock**. The scorer adds a round, calculates the winner and displays both signs with a manual label. This records only the result in memory. If a point was already scored, use **Undo round** first.
+
 For a recording, **Seek to 00:23** pauses at the requested time. Seeking preserves the existing score. To isolate a game within a larger recording, pass `--court X,Y,W,H`. Use even pixel coordinates and a width and height of at least 64, measured after video rotation. The preview shows the crop and its centre line.
 
 Camera mode requires a local V4L2 device. **Use camera** opens a confirmation. Each approval lasts for one session of up to ten minutes. The camera preview uses the left and right sides you see on screen. Use **Stop camera**, **Pause**, **Esc** or the stop square to end capture. Hiding or minimising the window also stops it when GTK reports that state. Switching workspaces may keep a window mapped. Check the indicator or stop capture explicitly before walking away.

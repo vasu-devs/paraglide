@@ -18,6 +18,21 @@ class Rounds(unittest.TestCase):
             expected = ("draw" if l == r else "left" if (l, r) in
                         {("rock","scissors"), ("scissors","paper"), ("paper","rock")} else "right")
             self.assertEqual(Round.from_poses(l, r), Round(expected, l, r))
+            board = Scoreboard()
+            board.correct(*command(f"Record left {l} and right {r}."))
+            self.assertEqual(board.rounds, [Round(expected, l, r, True)])
+            self.assertTrue(board.locked)
+
+    def test_both_manual_signs_required(self):
+        for bad in ("record left rock", "record left rock and left scissors", "record rock paper",
+                    "left paper and right rock", "record left scissors and right please"):
+            with self.assertRaises(Problem):
+                command(bad)
+        board = Scoreboard()
+        for value in (None, ("rock",), ("unknown", "paper")):
+            with self.assertRaises(Problem):
+                board.correct("signs", value)
+        self.assertFalse(board.rounds)
 
     def test_hold_release_and_repeated_detection(self):
         s = Scoreboard()

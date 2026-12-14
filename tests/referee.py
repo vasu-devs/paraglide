@@ -23,6 +23,8 @@ p = argparse.ArgumentParser()
 p.add_argument("--reference", type=Path, help="Local 1280×720 recording of the presentation")
 p.add_argument("--examples", type=Path, help="Optional two-player MediaPipe test reel")
 p.add_argument("--snapshot", type=Path, help="Save just the generated test pattern and scoreboard")
+p.add_argument("--correction", type=Path, nargs=2, metavar=("WAV", "MODEL"),
+               help="Replay a recorded two-sign correction and a cached speech model on the second throw.")
 options = p.parse_args()
 errors = []
 def exception(cls, exc, tb):
@@ -95,6 +97,11 @@ with patch.object(hand_stream, "camera_input", side_effect=AssertionError("No ca
         click("draw_game")
         assert v.board.names == ["Taylor", "Kai"] and v.board.totals == (1, 1)
         assert v.board.rounds[-1] == Round("draw")
+        click("reverse")
+        assert len(v.board.rounds) == 2
+        s.submit("Record left rock and right paper.", "speech")
+        assert v.board.rounds[-1] == Round("right", "rock", "paper", True)
+        assert "Kai wins" in v.result() and "rock vs paper (manual)" in v.result()
         click("reverse")
         assert len(v.board.rounds) == 2
         s.submit("Reset scores", "speech")
@@ -179,8 +186,28 @@ with patch.object(hand_stream, "camera_input", side_effect=AssertionError("No ca
             assert v.board.rounds == [Round("right", "paper", "scissors")], v.board.rounds
             assert v.board.totals == (0, 1)
             print("PASS  Recording 12:53–13:09 first throw scored, obscured second throw left unscored", flush=True)
-            enter("Score right")
-            assert v.board.totals == (0, 2) and v.board.rounds[-1].left == ""
+            if options.correction:
+                from paraglide.session import Worker, voice_argv
+                wav, snapshot = options.correction
+                assert wav.is_file() and snapshot.is_dir()
+                s.config.speech_model = str(snapshot)
+                received = []
+                def audio(worker, event):
+                    if event["event"] in ("error", "skipped", "transcript", "exit"):
+                        received.append(event)
+                    if event["event"] != "exit":
+                        s.voice_event(worker, event)
+                s.voice = Worker(voice_argv(s.config)+["--wav", str(wav), "--realtime"], audio, voice=True)
+                wait(lambda: received and received[-1]["event"] == "exit", timeout=32)
+                assert [e["event"] for e in received] == ["transcript", "exit"] and not received[-1]["code"]
+                s.disable_voice(wait=True)
+                assert v.board.rounds[-1] == Round("right", "scissors", "rock", True)
+                assert "scissors vs rock (manual)" in v.result()
+                print("PASS  Timed speech supplied both signs, scoreboard computed the winner", flush=True)
+            else:
+                enter("Score right")
+                assert v.board.rounds[-1].left == ""
+            assert v.board.totals == (0, 2)
             assert v.source.fingerprint == fp
             v.source.verify()
             print("PASS  Explicit manual correction, 0–2. Original recording unchanged.", flush=True)

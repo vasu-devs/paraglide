@@ -161,8 +161,8 @@ class Referee(Workspace):
         elif op == "reset":
             self.review("reset", "Clear the score and all round history? Player names will stay.")
         elif op == "help":
-            s.note("Hold one hand in each half, then lower both. Try “Score left”, “Undo round” "
-                   "or “Name right Sam”.", 6)
+            s.note("Hold one hand in each half, then lower both. Try “Score left”, "
+                   "“Record left rock and right paper” or “Undo round”.", 6)
         elif op != "pause":
             self.board.correct(op, value)
         s.refresh()
@@ -197,6 +197,8 @@ class Referee(Workspace):
         last = board.rounds[-1]
         result = "Draw" if last.winner == "draw" else board.names[SIDES.index(last.winner)]+" wins"
         method = f"{last.left} vs {last.right}" if last.left else "manual"
+        if last.manual_signs:
+            method += " (manual)"
         return f"Round {len(board.rounds)}   ·   {result}   ·   {method}"
 
     def paint(self, cr, w, h):

@@ -88,6 +88,8 @@ To test visual search, use the full broadcast timeline and the model from `./bin
 
 For the recorded game, use the full 1280 × 720 recording at its original timestamps. The check selects the two hand areas, expects just the first round to be clear, and applies a manual correction. The live input test substitutes an FFmpeg test pattern before starting the app. No camera device is opened.
 
+To check a spoken correction, add `--correction /path/to/round.wav /path/to/whisper-snapshot` to the reference run. Supply a mono 16 kHz 16-bit WAV saying **Record left scissors and right rock**. The check expects the worker to decode one line, the board to mark the correction as manual and the right side to receive the point.
+
 ~~~sh
 ./bin/setup-gestures
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/referee.py --reference /path/to/720p.mp4

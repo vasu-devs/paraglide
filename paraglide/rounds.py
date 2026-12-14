@@ -55,11 +55,14 @@ class Round:
     winner: str
     left: str = ""
     right: str = ""
+    manual_signs: bool = False
 
     @classmethod
-    def from_poses(cls, left, right):
+    def from_poses(cls, left, right, *, manual=False):
+        if left not in SIGNS or right not in SIGNS:
+            raise Problem("Give both signs using rock, paper or scissors.")
         diff = (SIGNS.index(left) - SIGNS.index(right)) % 3
-        return cls(("draw", "left", "right")[diff], left, right)
+        return cls(("draw", "left", "right")[diff], left, right, manual)
 
 
 class Scoreboard:
@@ -122,6 +125,10 @@ class Scoreboard:
             if value not in (*SIDES, "draw"):
                 raise Problem("Choose left, right or a draw.")
             self.append(Round(value))
+        elif op == "signs":
+            if not isinstance(value, tuple) or len(value) != 2:
+                raise Problem("Give the left sign and then the right sign.")
+            self.append(Round.from_poses(*value, manual=True))
         elif op == "undo":
             if not self.rounds:
                 raise Problem("There are no rounds to undo.")
@@ -156,6 +163,10 @@ def command(text):
         return "award", "draw"
     if s in ("help", "help me"):
         return "help", None
+    sign = r"(rock|paper|scissors)"
+    if m := re.fullmatch(r"(?:record|score)(?: (?:this|the) round)?[,:]? left (?:played |threw )?"
+                         +sign+r"[,;]? (?:and )?right (?:played |threw )?"+sign, s):
+        return "signs", (m[1], m[2])
     if m := re.fullmatch(r"(?:(?:score|(?:a )?point (?:for|to)) (?:the )?(left|right)|(left|right) wins?)", s):
         return "award", m[1] or m[2]
     if m := re.fullmatch(r"(?:name (?:the )?(left|right)(?: player)?|(?:the )?(left|right)(?: player)? is) (.+)",
