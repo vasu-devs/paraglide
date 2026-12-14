@@ -57,6 +57,10 @@ class Round:
     right: str = ""
     manual_signs: bool = False
 
+    @property
+    def winning_sign(self):
+        return {"left": self.left, "right": self.right}.get(self.winner, "")
+
     @classmethod
     def from_poses(cls, left, right, *, manual=False):
         if left not in SIGNS or right not in SIGNS:
@@ -81,6 +85,13 @@ class Scoreboard:
     @property
     def totals(self):
         return tuple(sum(r.winner == side for r in self.rounds) for side in SIDES)
+
+    def side_for(self, player):
+        key = player.strip().casefold()
+        matches = [side for side, name in zip(SIDES, self.names) if key in (side, name.casefold())]
+        if len(matches) != 1:
+            raise Problem("Use left, right or an exact player name.")
+        return matches[0]
 
     def append(self, result):
         self.rounds.append(result)
@@ -138,7 +149,8 @@ class Scoreboard:
             side, name = value
             if not name or len(name) > 22 or not name.isprintable():
                 raise Problem("Choose a name of 1 to 22 characters.")
-            if name.casefold() == self.names[1-SIDES.index(side)].casefold():
+            other = 1-SIDES.index(side)
+            if name.casefold() in (SIDES[other], self.names[other].casefold()):
                 raise Problem("Choose two distinct player names.")
             self.names[SIDES.index(side)] = name
         elif op == "reset":
@@ -163,6 +175,13 @@ def command(text):
         return "award", "draw"
     if s in ("help", "help me"):
         return "help", None
+    if s in ("cancel photo", "cancel the photo", "cancel picture", "cancel the picture"):
+        return "cancel_photo", None
+    win = r"if (.{1,22}?) wins(?: rock(?:,? |-)paper(?:,? |-)scissors)?"
+    photo = r"(?:take|save) a (?:photo|picture)(?: without a countdown)?"
+    if m := (re.fullmatch(win+r"[,.:]? (?:i want you to |please )?"+photo, s)
+             or re.fullmatch(photo+" "+win, s)):
+        return "photo", m[1]
     sign = r"(rock|paper|scissors)"
     if m := re.fullmatch(r"(?:record|score)(?: (?:this|the) round)?[,:]? left (?:played |threw )?"
                          +sign+r"[,;]? (?:and )?right (?:played |threw )?"+sign, s):
@@ -172,6 +191,12 @@ def command(text):
     if m := re.fullmatch(r"(?:name (?:the )?(left|right)(?: player)?|(?:the )?(left|right)(?: player)? is) (.+)",
                          raw, re.I):
         return "name", ((m[1] or m[2]).casefold(), unquote(m[3]).strip())
+    # A visual-only follow-up can come after spoken commentary. Never
+    # extract a score, camera or photo instruction from part of a sentence.
+    last = strip_intro(re.split(r"(?<=[.?!]) +", s)[-1])
+    if m := re.fullmatch(r"(draw|show|hide|remove) (?:the )?winning (?:move|sign)"
+                         r"(?: on (?:the )?screen)?(?: also| too)?", last):
+        return "show_move", m[1] in ("draw", "show")
     if m := re.fullmatch(r"(?:seek|go|jump)(?: to)? (.+)", s):
         return "seek", seconds(m[1])
     raise Problem("Try “Start scoring”, “Score left”, “Undo round” or “Name right Sam”.")

@@ -162,13 +162,23 @@ Setup uses uv, curl and Python 3.12. It installs a separate environment, includi
 
 1. Frame one hand in each half. A closed fist means rock, an open hand means paper, and a V means scissors. Show the entire hand to the lens. Use **Name left Avery** and **Name right Alex** for custom labels. The app assigns sides by position only.
 2. Start scoring. Hold both signs steady for about one second. A win or draw requires four consistent samples over at least 490 ms. The recognizer uses hand poses and relative finger extension. It can't tell whether a throw was intentional.
-3. Take both hands completely out of view for a second to unlock the next round. Use **Score left**, **Score right**, **Draw** or **Undo round** to correct the last result. **Reset scores** asks first and keeps the names. Nothing is saved on exit.
+3. Take both hands completely out of view for a second to unlock the next round. Use **Score left**, **Score right**, **Draw** or **Undo round** to correct the last result. **Reset scores** asks first and keeps the names. The score and player names disappear on exit.
 
 When a throw is missed, try **Record left scissors and right rock**. The scorer adds a round, calculates the winner and displays both signs with a manual label. This records only the result in memory. If a point was already scored, use **Undo round** first.
+
+**Draw the winning move** shows a small drawing of the winning rock, paper or scissors beside the game. It follows the score, including corrections. A draw or a point without signs clears the illustration. **Hide the winning move** turns this off.
 
 For a recording, **Seek to 00:23** pauses at the requested time. Seeking preserves the existing score. To isolate a game within a larger recording, pass `--court X,Y,W,H`. Use even pixel coordinates and a width and height of at least 64, measured after video rotation. The preview shows the crop and its centre line.
 
 Camera mode requires a local V4L2 device. **Use camera** opens a confirmation. Each approval lasts for one session of up to ten minutes. The camera preview uses the left and right sides you see on screen. Use **Stop camera**, **Pause**, **Esc** or the stop square to end capture. Hiding or minimising the window also stops it when GTK reports that state. Switching workspaces may keep a window mapped. Check the indicator or stop capture explicitly before walking away.
+
+### A photo of one winning throw
+
+Get everyone's permission first. Say **If Alex wins, take a photo** or **Take a picture if right wins**. Check the exact player, side and folder before choosing **Allow once**. This starts scoring a recording. For a live game, approve the camera separately first. A spoken “yes” can't approve either step.
+
+The next automatic win by that side within 60 seconds saves one PNG immediately, without a countdown. The image includes both sides of the preview, cropped or mirrored as shown, without the overlay. Draws, another player's wins and manual corrections don't trigger it. Recognition can be wrong. **Cancel photo** cancels just the photo. Pausing, hiding, seeking, renaming a player or leaving the game also cancels it. An undo after capture doesn't remove a saved image.
+
+The default folder is `~/Documents/ParaGlide`. Choose another with `--export-dir`. Avoid synced folders for private images.
 
 ## Voice and models
 

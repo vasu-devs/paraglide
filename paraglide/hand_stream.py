@@ -114,7 +114,8 @@ def stream(job, source, device, court, position, play):
             raw = proc.stdout.read(w*h*4)
             if len(raw) < w*h*4:
                 break
-            at = position + frames/FPS if source else time.monotonic()-start
+            received = time.monotonic()
+            at = position + frames/FPS if source else received-start
             pair = None
             if model:
                 model.stdin.write(raw)
@@ -128,7 +129,7 @@ def stream(job, source, device, court, position, play):
                     raise Problem("The gesture worker returned an invalid pose.")
                 if source and job.stopped.wait(max(0, start+frames/FPS-time.monotonic())):
                     raise Cancelled
-            job.send("image", w, h, raw, at, pair)
+            job.send("image", w, h, raw, at, pair, received)
             frames += 1
         if proc.wait(3) or not frames:
             if source:

@@ -18,6 +18,8 @@ class Rounds(unittest.TestCase):
             expected = ("draw" if l == r else "left" if (l, r) in
                         {("rock","scissors"), ("scissors","paper"), ("paper","rock")} else "right")
             self.assertEqual(Round.from_poses(l, r), Round(expected, l, r))
+            self.assertEqual(Round.from_poses(l, r).winning_sign,
+                             {"left":l, "right":r, "draw":""}[expected])
             board = Scoreboard()
             board.correct(*command(f"Record left {l} and right {r}."))
             self.assertEqual(board.rounds, [Round(expected, l, r, True)])
@@ -33,6 +35,17 @@ class Rounds(unittest.TestCase):
             with self.assertRaises(Problem):
                 board.correct("signs", value)
         self.assertFalse(board.rounds)
+
+    def test_show_winning_move(self):
+        self.assertEqual(Round("right").winning_sign, "")
+        self.assertEqual(command("Show winning sign"), ("show_move", True))
+        self.assertEqual(command("Let's go again. Can you draw the winning move on screen also?"),
+                         ("show_move", True))
+        self.assertEqual(command("Hide the winning move"), ("show_move", False))
+        for bad in ("Draw a win", "Don't draw the winning sign", "OK. Take a photo if Alex wins",
+                    "Try again. Score left", "New round. Start camera"):
+            with self.assertRaises(Problem):
+                command(bad)
 
     def test_hold_release_and_repeated_detection(self):
         s = Scoreboard()
@@ -84,9 +97,27 @@ class Rounds(unittest.TestCase):
         for bad in ("click send", "score left and right", "score me", "run script"):
             with self.assertRaises(Problem):
                 command(bad)
-        for bad in ("avery", "x"*23, "x\nz", ""):
+        for bad in ("avery", "Right", "x"*23, "x\nz", ""):
             with self.assertRaises(Problem):
                 s.correct("name", ("left", bad))
+
+    def test_win_photo_needs_an_exact_named_winner(self):
+        s = Scoreboard()
+        s.correct("name", ("right", "Lee"))
+        for request in ("If Lee wins, take a photo.", "Take a picture if Lee wins",
+                        "If Lee wins rock-paper-scissors, save a photo without a countdown",
+                        "And then if Lee wins rock, paper, scissors, I want you to take a photo without a countdown."):
+            op, name = command(request)
+            self.assertEqual((op, s.side_for(name)), ("photo", "right"))
+        self.assertEqual(s.side_for("RIGHT"), "right")
+        self.assertEqual(command("Cancel the photo"), ("cancel_photo", None))
+        for text in ("take a photo", "if Lee loses take a photo", "don't take a photo if Lee wins",
+                     "if Lee wins take a photo and email it", "please save photos of Lee"):
+            with self.assertRaises(Problem):
+                command(text)
+        for name in ("le", "Lee or Left", "Leigh", "person on the right"):
+            with self.assertRaises(Problem):
+                s.side_for(name)
 
     def test_launch_is_explicit(self):
         self.assertEqual(parse_args(["referee", "--camera", "/dev/video0"]).camera, "/dev/video0")

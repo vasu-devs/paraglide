@@ -104,6 +104,10 @@ For the recorded game, use the full 1280 × 720 recording at its original timest
 
 To check a spoken correction, add `--correction /path/to/round.wav /path/to/whisper-snapshot` to the reference run. Supply a mono 16 kHz 16-bit WAV saying **Record left scissors and right rock**. The check expects the worker to decode one line, the board to mark the correction as manual and the right side to receive the point.
 
+Use `--move-request WAV MODEL` to replay **Draw the winning move** after the first detection. For a separate hand-only recording, `--examples FILE --photo-request WAV MODEL` tests an instruction to take a photo if Luke wins. The harness names the left player Luke, checks one PNG against the matching frame in a temporary home and confirms that a second win produces no extra file. The optional `--device cuda` applies to the speech workers. No sample images, recordings or model weights ship with the tests.
+
+The example reel is 640 × 320 at six frames per second. Each half shows one pose. Use rock/scissors for nine frames, swap for six without lowering, then rock/paper, scissors/paper and scissors/scissors for eight frames each, and finally a pointing finger/rock for nine frames. Insert seven empty frames after the swap and after each following pair.
+
 ~~~sh
 ./bin/setup-gestures
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/referee.py --reference /path/to/720p.mp4

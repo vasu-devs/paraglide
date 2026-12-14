@@ -91,6 +91,49 @@ def dot(cr, x, y, r, col):
     cr.fill()
 
 
+def winning_move(cr, x, y, sign):
+    """A small vector drawing in the margin of the scoreboard."""
+    cr.save()
+    cr.translate(x, y)
+    surface(cr, -44, -45, 88, 90, 16, INK, .96, shadow=False)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+    cr.set_line_join(cairo.LINE_JOIN_ROUND)
+    cr.set_line_width(2.5)
+    color(cr, ICE)
+    if sign == "scissors":
+        for side in (-1, 1):
+            cr.move_to(17*side, -32)
+            cr.line_to(-7*side, -4)
+            cr.stroke()
+            cr.arc(-12*side, 2, 7.5, 0, tau)
+            cr.stroke()
+        dot(cr, 0, -12.5, 4, INK)
+        dot(cr, 0, -12.5, 2.2, ICE)
+    elif sign == "paper":
+        cr.move_to(-15, -33)
+        for point in ((5,-33), (16,-22), (16,9), (-15,9), (-15,-33)):
+            cr.line_to(*point)
+        cr.move_to(5, -33)
+        cr.line_to(5, -22)
+        cr.line_to(16, -22)
+        cr.stroke()
+        for i, length in enumerate((16, 16, 9)):
+            line(cr, -8, -14+i*7, -8+length, -14+i*7, ICE, 2)
+    else:
+        cr.move_to(-23, -6)
+        for point in ((-18,-21), (-4,-29), (13,-25), (23,-9), (15,3), (-7,6), (-20,2)):
+            cr.line_to(*point)
+        cr.close_path()
+        cr.move_to(-18, -21)
+        cr.line_to(2, -15)
+        cr.line_to(13, -25)
+        cr.move_to(2, -15)
+        cr.line_to(9, 3)
+        cr.stroke()
+    write(cr, sign.title(), 0, 26, 14, PAPER, weight=600)
+    cr.restore()
+
+
 def canopy(cr, x, y, size, level=0):
     """A translucent air pocket and three curved fabric panels."""
     cr.save()

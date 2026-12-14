@@ -144,6 +144,8 @@ Run `./bin/setup-gestures` once for automatic rock, paper, scissors scoring. Use
 
 For a live game, choose a V4L2 device explicitly, for example `./bin/paraglide referee --camera /dev/video0`. **Use camera** asks for a one-time approval before opening it. The preview is mirrored. [Read about scoring, consent and corrections](docs/commands.md#rock-paper-scissors).
 
+With both players' consent, try **Name left Avery**, then **If Avery wins, take a photo**. A separate approval lets ParaGlide save one PNG of the next qualifying throw within a minute. Say **Cancel photo** to withdraw it.
+
 ## Stop or steer
 
 Give a new command to interrupt a task. While the overlay has focus, **Esc** cancels and a second **Esc** within 650 ms exits. **Ctrl+M** toggles voice. The launcher can control the running session from a terminal or a compositor shortcut.
