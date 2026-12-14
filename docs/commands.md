@@ -132,6 +132,26 @@ Describe visible objects, colours and surroundings, such as **Find a scene with 
 
 The playhead jumps to the closest candidate. Use **Next match** or the **[** and **]** keys with the instruction field closed. Five candidates at most appear as dots on the timeline. The worker ranks similarity even when the thing you asked for is absent. Short shots, objects at the edges and small details can be missed. Select a shorter range to search more densely. **Clear matches**, a range change or closing the session drops the index. **Esc** cancels a search.
 
+## Rock, paper, scissors
+
+Use a local recording or choose a particular Linux video device. The microphone is independent and starts off unless you ask for it.
+
+~~~sh
+./bin/setup-gestures
+./bin/paraglide referee --video /path/to/game.mp4
+./bin/paraglide referee --camera /dev/video0
+~~~
+
+Setup uses uv, curl and Python 3.12. It installs a separate environment, including [MediaPipe](https://developers.google.com/edge/mediapipe/solutions/vision/gesture_recognizer?tab=Python), and verifies the gesture task file against its pinned SHA-256. Allow about 1 GB for installation. Use `./bin/setup-gestures --directory /path/to/new-folder` to keep it on another disk. The manual scoreboard for a recording requires only the main app and FFmpeg.
+
+1. Frame one hand in each half. A closed fist means rock, an open hand means paper, and a V means scissors. Show the entire hand to the lens. Use **Name left Avery** and **Name right Alex** for custom labels. The app assigns sides by position only.
+2. Start scoring. Hold both signs steady for about one second. A win or draw requires four consistent samples over at least 490 ms. The recognizer uses hand poses and relative finger extension. It can't tell whether a throw was intentional.
+3. Take both hands completely out of view for a second to unlock the next round. Use **Score left**, **Score right**, **Draw** or **Undo round** to correct the last result. **Reset scores** asks first and keeps the names. Nothing is saved on exit.
+
+For a recording, **Seek to 00:23** pauses at the requested time. Seeking preserves the existing score. To isolate a game within a larger recording, pass `--court X,Y,W,H`. Use even pixel coordinates and a width and height of at least 64, measured after video rotation. The preview shows the crop and its centre line.
+
+Camera mode requires a local V4L2 device. **Use camera** opens a confirmation. Each approval lasts for one session of up to ten minutes. The camera preview uses the left and right sides you see on screen. Use **Stop camera**, **Pause**, **Esc** or the stop square to end capture. Hiding or minimising the window also stops it when GTK reports that state. Switching workspaces may keep a window mapped. Check the indicator or stop capture explicitly before walking away.
+
 ## Voice and models
 
 `./bin/setup-voice base.en` caches the English model. `./bin/paraglide listen` starts a session with voice on, or toggles voice if a session exists. `--wake Glide` filters incoming instructions. `--hands-free` lets direct, low-impact speech actions such as directional buttons run without review. Leave it off in shared spaces.

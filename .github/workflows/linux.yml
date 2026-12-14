@@ -45,6 +45,8 @@ jobs:
         run: /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/web.py
       - name: Edit, export and measure a local video
         run: /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/video.py
+      - name: Score a local recording and verify the camera stays closed
+        run: /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/referee.py
       - name: Check the real overlay and launcher
         run: |
           /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/ui.py "$RUNNER_TEMP/frames"

@@ -112,6 +112,12 @@ Try **Next scene**, **Cut here**, **Keep after**, **Zoom in**, **Saturation 130*
 
 To search by appearance, run `./bin/setup-scene-search` once. Then try **Find a shot of a man wearing sunglasses on stage**, followed by **Next match**. The first search builds a temporary index. Later searches on the same range reuse it. The local [CLIP encoders](https://huggingface.co/Xenova/clip-vit-base-patch32) compare descriptions with sampled frames. Results are suggestions and can miss short or ambiguous shots.
 
+## Keep score
+
+Run `./bin/setup-gestures` once for automatic rock, paper, scissors scoring. Use `./bin/paraglide referee` to select a recording. One player goes on each side. Press **Start scoring**, hold one sign each for a second, then lower both hands. **Score left**, **Score right** and **Undo** also work manually.
+
+For a live game, choose a V4L2 device explicitly, for example `./bin/paraglide referee --camera /dev/video0`. **Use camera** asks for a one-time approval before opening it. The preview is mirrored. [Read about scoring, consent and corrections](docs/commands.md#rock-paper-scissors).
+
 ## Stop or steer
 
 Give a new command to interrupt a task. While the overlay has focus, **Esc** cancels and a second **Esc** within 650 ms exits. **Ctrl+M** toggles voice. The launcher can control the running session from a terminal or a compositor shortcut.
@@ -127,7 +133,7 @@ Set launch options on the first invocation. Stop the existing session before cha
 
 ## Scope
 
-The full overlay targets Wayland compositors with layer-shell and composited X11. Other desktops get a compact window. Screen positioning depends on what the compositor and app expose. Annotations use ParaGlide's own drawing surface. The camera, general autonomous gameplay and importing arbitrary design or editing projects are outside this release.
+The full overlay targets Wayland compositors with layer-shell and composited X11. Other desktops get a compact window. Screen positioning depends on what the compositor and app expose. Annotations use ParaGlide's own drawing surface. General autonomous gameplay and importing arbitrary design or editing projects are outside this release.
 
 This is an early release. Review the target and contents before approving an action. Cancellation can't reverse an action already delivered to another app. See [the evidence](docs/evidence.md) before relying on it for a workflow.
 

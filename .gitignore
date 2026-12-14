@@ -18,5 +18,6 @@ build/
 *.bin
 *.gguf
 *.onnx
+*.task
 *.sqlite*
 .paraglide/

@@ -17,13 +17,15 @@ from .helpers import helper
 def parser():
     p = argparse.ArgumentParser(prog="paraglide", description="Voice, text and screen annotations for Linux.")
     p.add_argument("--version", action="version", version=f"ParaGlide {__version__}")
-    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "stop", "cancel", "ask", "doctor", "control", "video"),
+    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "stop", "cancel", "ask", "doctor", "control", "video", "referee"),
                    default="start", help="Start or control the current session.")
     p.add_argument("instruction", nargs="*", help="Text for ask. Quote as a single argument.")
     p.add_argument("--listen", action="store_true", help="Start with the microphone on.")
     p.add_argument("--target", help="Pin an accessible app or window by name.")
     p.add_argument("--web", metavar="HTTPS_URL", help="Work only in a separate, ephemeral WebKit window.")
     p.add_argument("--video", metavar="FILE", help="Preview, trim and export one local video with FFmpeg.")
+    p.add_argument("--camera", metavar="/dev/videoN", help="With referee, request a mirrored V4L2 camera after review.")
+    p.add_argument("--court", metavar="X,Y,W,H", help="With referee --video, crop the play area in pixels.")
     p.add_argument("--monitor", type=int, help="Monitor index, starting at zero.")
     p.add_argument("--compact", action="store_true", help="Use a standalone window instead of a transparent overlay.")
     p.add_argument("--size", default="1280x800", help="Private desktop dimensions, e.g. 1280x800.")
@@ -56,9 +58,19 @@ def parse_args(argv):
         if not application:
             p.error("choose an application after -- or omit -- to use the picker")
     args = p.parse_args(argv)
-    movie = args.video or args.action == "video"
+    match = args.action == "referee"
+    movie = args.video or args.action == "video" or match
+    if args.camera is not None:
+        if not match or not re.fullmatch(r"/dev/video[0-9]{1,3}", args.camera) or args.video:
+            p.error("choose a single /dev/videoN with referee, without --video")
+    if args.court is not None:
+        if not match or args.camera or not re.fullmatch(r"[0-9]{1,5}(?:,[0-9]{1,5}){3}", args.court):
+            p.error("use --court X,Y,W,H with a recorded referee source")
+        args.court = tuple(map(int, args.court.split(",")))
+        if min(args.court[2:]) < 64 or any(n%2 for n in args.court):
+            p.error("choose even coordinates and dimensions of at least 64 pixels")
     if args.pause is None:
-        args.pause = 1472 if movie else 288
+        args.pause = 1472 if movie and not match else 288
     args.control = application
     if movie and (args.web or args.target or args.vision or args.compact or args.action == "control"):
         p.error("use --video with one local file and no --web, --vision, --compact, --target or control")
@@ -136,6 +148,12 @@ def doctor(config):
     except OSError:
         scene_ready = False
     print(f"{'Scene search':<19} {'verified weights' if scene_ready else 'optional · run bin/setup-scene-search'}")
+    from . import hand_model
+    try:
+        gestures = hand_model.verify() and hand_model.python().is_file()
+    except OSError:
+        gestures = False
+    print(f"{'Hand gestures':<19} {'verified weights' if gestures else 'optional · run bin/setup-gestures'}")
     if config.check_voice:
         result = subprocess.run([*voice_argv(config), "--load-only"], timeout=90,
                                 env={**os.environ, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"})
@@ -201,7 +219,8 @@ def main(argv=None):
                 active.refresh()
         elif action not in ("stop", "cancel"):
             try:
-                if (args.action == "control" and not args.control) or (args.action == "video" and not args.video):
+                pick_video = args.action in ("video", "referee") and not (args.video or args.camera)
+                if (args.action == "control" and not args.control) or pick_video:
                     from .chooser import choose, create
                     picker = create(args.action)
                     try:
@@ -230,5 +249,5 @@ def main(argv=None):
     for signum in (signal.SIGTERM, signal.SIGINT):
         GLib.unix_signal_add(GLib.PRIORITY_HIGH, signum, stop)
     app.connect("command-line", handle)
-    new_options = "options" if args.action in ("control", "video") or any(arg.startswith("--") for arg in argv) else ""
+    new_options = "options" if args.action in ("control", "video", "referee") or any(arg.startswith("--") for arg in argv) else ""
     return app.run(["paraglide", args.action, " ".join(args.instruction), new_options])

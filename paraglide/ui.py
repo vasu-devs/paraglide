@@ -94,6 +94,8 @@ class Overlay:
             raise
 
     def _build(self, app, config):
+        scoring = config.action == "referee"
+        source = None
         if config.video:
             from .film import probe
             source = probe(config.video)
@@ -102,9 +104,13 @@ class Overlay:
             self.session.web = WebWindow(app, config.web, self.session.stop)
         self.window = Gtk.ApplicationWindow(application=app) if app else Gtk.Window()
         self.window.set_name("pg-window")
-        private = bool(self.session.desk or config.video)
+        private = bool(self.session.desk or config.video or scoring)
         title = "ParaGlide · Private desktop" if self.session.desk else "ParaGlide"
-        self.window.set_title("ParaGlide · "+source.path.name if config.video else title)
+        if scoring:
+            title = "ParaGlide · Rock, paper, scissors"
+        elif config.video:
+            title = "ParaGlide · "+source.path.name
+        self.window.set_title(title)
         self.window.set_decorated(private)
         self.window.set_resizable(False)
         self.window.set_skip_taskbar_hint(not private)
@@ -162,7 +168,10 @@ class Overlay:
         self.window.add(self.fixed)
         self.canvas = Gtk.DrawingArea()
         self.canvas.connect("draw", self.draw)
-        if config.video:
+        if scoring:
+            from .referee import Referee
+            self.viewer = self.session.video = Referee(self, source, config.camera, config.court)
+        elif config.video:
             from .video import VideoViewer
             self.viewer = self.session.video = VideoViewer(self, source)
         elif self.session.desk:
@@ -171,7 +180,8 @@ class Overlay:
         self.fixed.put(self.canvas, 0, 0)
         self.widgets = {}
         self.entry = Gtk.Entry()
-        self.entry.set_placeholder_text("Seek, trim or adjust the video" if config.video else "What should I do?")
+        hint = "Seek, trim or adjust the video" if config.video else "What should I do?"
+        self.entry.set_placeholder_text("Name a player or correct a round" if scoring else hint)
         self.entry.set_max_length(4000)
         self.entry.set_has_frame(False)
         self.entry.get_accessible().set_name("Instruction")
@@ -187,6 +197,7 @@ class Overlay:
             ("submit", "Run instruction", self.on_entry),
             ("deny", "Cancel action", lambda: self.session.respond(False)),
             ("allow", "Allow once", lambda: self.session.respond(True)),
+            *getattr(self.viewer, "buttons", ()),
         ):
             button = Gtk.Button()
             button.get_accessible().set_name(label)

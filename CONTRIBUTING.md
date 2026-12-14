@@ -15,6 +15,7 @@ Use the system Python and GTK packages listed in the [README](README.md). For th
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/runtime.py
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/web.py
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/video.py
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/referee.py
 /usr/bin/python3 tests/headless.py --wayland
 /usr/bin/python3 tests/headless.py --wayland /usr/bin/python3 tests/control.py
 /usr/bin/python3 -m unittest discover -s tests -v
@@ -58,6 +59,13 @@ To test visual search, use the full broadcast timeline and the model from `./bin
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/scene_search.py /path/to/reference.mp4
 ~~~
 
+For the recorded game, use the full 1280 × 720 recording at its original timestamps. The check selects the two hand areas, expects just the first round to be clear, and applies a manual correction. The live input test substitutes an FFmpeg test pattern before starting the app. No camera device is opened.
+
+~~~sh
+./bin/setup-gestures
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/referee.py --reference /path/to/720p.mp4
+~~~
+
 ## How the project fits together
 
 - `cli.py` and `ui.py` own the single-instance launcher and GTK windows. The overlay's input region covers its actual controls.
@@ -68,5 +76,6 @@ To test visual search, use the full broadcast timeline and the model from `./bin
 - `planner.py` is the only model adapter. The output is validated before any step is considered.
 - `actions.py` parses private input. `desk.py` owns the virtual display and `viewer.py` mirrors it in GTK.
 - `film.py` holds the edit history and allowed effects. `media.py` runs cancellable FFmpeg processes and `video.py` owns the timeline viewer and reviews.
+- `referee.py` owns the scoreboard and camera consent. `hand_stream.py` sends frames to the isolated Python environment. `rounds.py` decides when a hold counts.
 
 For a change, supply a minimal reproduction, the actual result, the affected desktop and toolkit versions, and what remains unverified. Add a failing test before changing a safety check. Include only your own anonymised screenshots and fixtures. Never commit model weights or parts of the reference video.
