@@ -4,6 +4,40 @@ The target is the interaction in [the Skydive presentation](https://www.youtube.
 
 ## Proven on a real run
 
+### Voice wake
+
+In an isolated Linux session, PipeWire delivered speech through a virtual microphone to the normal `pw-record` process. The worker used the English CPU keyword detector and Whisper `base.en`. The test checked the GTK states, the effect on a separate app and the recording streams in the PipeWire graph.
+
+<img src="images/wake.png" alt="ParaGlide's GTK response and standby indicator after a voice command">
+
+- An ordinary instruction, “Hey guys” and a quoted wake phrase left the drawing unchanged. After one request, after the eight-second window and after a cancellation, an unprefixed “Clear the screen” was ignored.
+- In another GTK app, a spoken request proposed an exact edit. Saying “yes” left the input untouched. Clicking **Allow once** applied the proposal and the field read back correctly.
+- In a private Mousepad window on headless Sway, “Type hello from London” did nothing in standby. After the wake, the editor received the exact approved words. A new turn transcribed “Press Ctrl-S”. After a second approval, the file on disk matched the reviewed text. Spoken mute left the editor open.
+- A muted virtual source prevented recording. Muting the source during capture released the stream. Unmuting resumed it. Both spoken mute commands stopped the worker. Closing the parent's input pipe also ended the worker during both recording and a muted wait.
+- “Hey Glide, read my lips” stopped the recorder and opened the silent panel. The test then supplied a [video](https://commons.wikimedia.org/wiki/File:2016-03-12_President_Obama%27s_Weekly_Address.webm) with its audio track removed. The real decoder inserted a 32-word reading into an unsent draft. The other app's field stayed unchanged. Neither microphone nor camera was active during the reading.
+- Under nested Hyprland the regular launcher opened with no recording stream or login entry. **ParaGlide Wake** started standby. “Hey Glide, turn on” showed **Listening**. The following command drew a clock, verified in compositor pixels and a new SVG. A second shortcut used “Hello Computer”, ignored the old trigger and accepted a one-breath request. The test also changed the name in a running session. The systemd XDG generator recognised an optional login entry in a temporary home.
+
+For a human-speech check, the virtual mic played a recording of “Smart Mirror” followed by [the first four requests in the presentation](https://www.youtube.com/watch?v=suIHOhNhgao&t=456s). ParaGlide answered the first and ignored the rest. The name in the question was misheard, but the question was understood. Starting the excerpt earlier let introductory speech consume the turn. The test therefore starts in the pause at 456.5 seconds. Anyone speaking during this window can use the turn.
+
+**Default wake phrases.** On 21 synthetic voices, the CPU setup activated on 241 of 294 intended requests. It gave the expected response on **206 of 294**. That includes 187 single responses and 19 commands after a separate listening cue. A response had to match the requested command, including the target and text for a field edit. The scorer classified the results without executing them.
+
+Of 336 negative clips, **nine triggered the assistant**. Six used “Hey Clyde”, two used “Hey guide” and one used “Hey Clive”. Those files produced 13 listening cues or transcripts in total. The test deliberately includes sound-alikes. In a separate development sample one spoken “stop listening” was heard as “start listening”. To be certain the recorder has stopped, click the canopy or use `paraglide mute` and check that the mic badge disappears.
+
+The 21 voices came from Piper's Ryan, Cori and L2-ARCTIC models. The words were known during development. We used this set to compare models and check speech prompts. More hints helped some voices and hurt others. With the same detector and prompts, the larger `large-v3-turbo` on CUDA gave 201 expected responses and activated on 17 negative clips. The default remains `base.en` on CPU. See [the test procedure](../CONTRIBUTING.md#voice-wake) for the separate VCTK, LibriTTS-R and audiobook checks.
+
+**Human wake phrases.** In a separate file test using `base.en` on CUDA, each positive clip had to open exactly one listening window with no command. The negative clips contained other keywords or ordinary speech. A negative file counts once if it triggers any listening window or transcript.
+
+| Selected name | Exactly one wake | Unintended wakes in other files |
+| --- | ---: | ---: |
+| Smart Mirror | 364 / 369 | 0 / 1,595 |
+| View Glass | 390 / 399 | 0 / 1,565 |
+| Hey Chatterbox | 50 / 56 | 0 / 50 |
+| Hey Computer | 9 / 10 | 0 / 96 |
+
+The first two names use the [Picovoice benchmark](https://github.com/Picovoice/wake-word-benchmark/tree/84919190fb1891bf0936dcb577d9268e467f876f/audio). “Smart Mirror” was used to tune detection. The initial detector accepted 328 of 369 clips. Keeping more candidate token sequences for longer names raised the count to 364. Both versions rejected all 1,595 other recordings. The other two names use a small [OpenVoiceOS community sample](https://github.com/OpenVoiceOS/ovos-ww-community-dataset/tree/914a79326fbee6bbadbb67cd177a0634c625d6da). These are custom names. The same recordings recur as negatives in different rows. The results don't estimate false wakes per hour.
+
+See [how to repeat the checks](../CONTRIBUTING.md#voice-wake). The source distribution includes test scripts and GTK images, without recordings or weights.
+
 ### Silent input
 
 Three of nine distinct, silently mouthed English phrases matched on the first reading. The [measurements](silent-input.md#measured-errors) also report 100 deliberately similar isolated words and 142 intervals of ordinary speech with the audio removed. These sets test different things and have separate scores.
@@ -126,6 +160,7 @@ See [the reproduction commands](../CONTRIBUTING.md) and [the current Linux check
 
 | Part of the demonstration | Current boundary |
 | --- | --- |
+| Voice wake | No test on a personal physical microphone, the user's voice, a live sign-in, far-field conversation or sustained room noise. A custom-name score can't predict recognition of “Hey Glide”. Anyone or any recording can trigger it. |
 | Silent input | Personal accuracy, physical camera compatibility and arbitrary silent instructions are unverified. The small silent sample starts with aligned mouth crops. The full-frame tests use ordinary speech and can't establish accuracy for silent mouthing. |
 | Always-on computer understanding and fast interruption | No continuous desktop video stream or proprietary model. Live microphone quality, room noise, accents, user-specific shortcuts and full end-to-end latency need separate checks. |
 | [Autonomous game play](https://www.youtube.com/watch?v=suIHOhNhgao&t=500s) | Spoken directions were tested against controls and a WebKit keyboard receiver. Autonomous game strategy and compatibility with a particular game are unverified. |

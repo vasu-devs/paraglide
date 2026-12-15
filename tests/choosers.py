@@ -1,8 +1,10 @@
 """Use native chooser APIs on an empty, disconnected GTK display."""
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
+from unittest.mock import patch
 
 assert os.getenv("GDK_BACKEND") == "broadway"
 assert not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY")
@@ -10,7 +12,7 @@ assert Path.home().name.startswith("paraglide-test-")
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from paraglide.chooser import application_argv, choose, create, GLib, Gtk
-from paraglide.cli import parse_args
+from paraglide.cli import main, parse_args
 from paraglide.intent import Problem
 from picker import Gio, choose_test_app
 
@@ -67,3 +69,40 @@ def respond():
 GLib.timeout_add(100, respond)
 assert choose(dialog, config) and config.video == str(movie) and config.pause == 1472
 print("PASS  Native GTK video chooser returned only the chosen local path", flush=True)
+
+# During a modal chooser GTK continues to dispatch commands to this process.
+# Mute must revoke a queued startup even though there's no recorder yet.
+pending = parse_args(["video", "--standby"])
+assert pending.listen
+dialog = create("video")
+program = Path(__file__).resolve().parents[1]/"bin/paraglide"
+muters = []
+deadline = time.monotonic()+8
+
+
+def mute_picker():
+    if time.monotonic() > deadline:
+        dialog.response(Gtk.ResponseType.CANCEL)
+        return False
+    if not dialog.get_mapped():
+        return True
+    if not muters:
+        muters.append(subprocess.Popen([program, "mute"]))
+    if muters[0].poll() is None:
+        return True
+    dialog.response(Gtk.ResponseType.CANCEL)
+    return False
+
+
+try:
+    GLib.timeout_add(80, mute_picker)
+    with (patch("paraglide.cli.parse_args", return_value=pending),
+          patch("paraglide.chooser.create", return_value=dialog)):
+        assert main(["video", "--standby"]) == 0
+    assert len(muters) == 1 and muters[0].returncode == 0 and not pending.listen
+finally:
+    for proc in muters:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(4)
+print("PASS  Mute cancelled a pending microphone start inside the native picker", flush=True)

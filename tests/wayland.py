@@ -132,6 +132,135 @@ def check_native_fields(screen):
     print("PASS  Changed a real GTK field and read back Unicode under Hyprland", flush=True)
 
 
+def check_wake():
+    """Cold launch through the installed command, then talk to the running instance."""
+    sys.path.insert(0, str(root/"tests"))
+    from headless import service
+    from pipewire import loopback
+    from paraglide.chooser import application_argv
+    from paraglide.desktop import A, Desktop, _children
+    from picker import Gio
+
+    def play(name):
+        with service(["pw-play", "--target=paraglide.sink", f"/cues/{name}.wav"], os.environ) as player:
+            assert player.wait(timeout=9) == 0
+
+    def label(expected):
+        Desktop.sync()
+        for app in _children(A.get_desktop(0), 50):
+            if app.get_process_id() != process.pid:
+                continue
+            stack = [app]
+            while stack:
+                node = stack.pop()
+                if node.get_name() == "Mute microphone · " + expected:
+                    return True
+                stack.extend(_children(node, 50))
+        return False
+
+    desktop_id = "io.github.vasu_devs.ParaGlide.Wake.desktop"
+    subprocess.run([root/"bin/install-desktop", "--voice-wake"], check=True)
+    entry = Gio.DesktopAppInfo.new(desktop_id)
+    assert entry and entry.get_name() == "ParaGlide Wake"
+    launch = application_argv(entry)
+    assert launch == [program, "wake"]
+    normal = application_argv(Gio.DesktopAppInfo.new("io.github.vasu_devs.ParaGlide.desktop"))
+    assert normal == [program, "toggle"]
+    env = dict(os.environ, PARAGLIDE_SPEECH_MODEL="/weights")
+    with loopback(lambda check: wait_for(check, "Missing test input")) as recording:
+        command("mute")
+        assert not running() and not recording()
+        assert not (Path.home()/"autostart"/desktop_id).exists()
+        with service(normal, env) as process:
+            wait_for(running, "Regular launcher didn't start")
+            for _ in range(12):
+                time.sleep(.25)
+                assert process.poll() is None and not recording()
+            command("stop")
+            assert process.wait(timeout=5) == 0
+        assert not running() and not recording()
+        print("PASS  Normal launcher left the input closed and installed no login entry", flush=True)
+        with service(launch, env) as process:
+            wait_for(running, "No installed wake session")
+            wait_for(recording, "No recording stream", 18)
+            wait_for(lambda: label("“Hey Glide”"), "Missing standby indicator")
+            command("wake")
+            assert recording() and process.poll() is None
+            assert hyprctl("activewindow")["pid"] == fixture.pid
+            screenshot("wake")
+            play("turn")
+            wait_for(lambda: label("Listening"), "No listening prompt after spoken wake")
+            assert hyprctl("activewindow")["pid"] == fixture.pid
+            screenshot("listening")
+            play("ordinary")
+            wait_for(lambda: label("“Hey Glide”"), "No return to standby")
+            # Verify the spoken drawing in the composited frame and in the
+            # SVG written by this same running process, not just a transcript.
+            def drawn():
+                w, h = initial.size
+                section = screenshot().crop((w//2-100, h//2-45, w//2+100, h//2+155))
+                return sum(abs(r-250)+abs(g-251)+abs(b-249) < 7 for r, g, b in pixels(section)) > 24000
+            wait_for(drawn, "No clock from spoken instruction")
+            assert hyprctl("activewindow")["pid"] == fixture.pid
+            screenshot("wake-clock")
+            command("ask", "Export SVG")
+            exports = list((Path.home()/"Documents/ParaGlide").glob("*.svg"))
+            assert len(exports) == 1 and "<svg" in exports[0].read_text()
+            play("mute")
+            wait_for(lambda: not recording(), "Spoken mute failed to release the recording stream", 10)
+            assert process.poll() is None
+            assert hyprctl("activewindow")["pid"] == fixture.pid
+            command("wake")
+            wait_for(recording, "Missing stream after explicit re-enable", 18)
+            command("mute")
+            wait_for(lambda: not recording(), "Direct mute failed")
+            command("mute")
+            assert running() and not recording()
+            command("stop")
+            assert process.wait(5) == 0
+        assert not running() and not recording()
+        assert hyprctl("activewindow")["pid"] == fixture.pid
+        print("PASS  Installed wake launcher, visible cue, spoken clock, export and both mute paths under Hyprland", flush=True)
+        # Resolve the actual XDG entries in the disposable user's home.
+        # Do not start or contact a systemd session on the host.
+        assert os.environ["XDG_CONFIG_HOME"] == str(Path.home())
+        subprocess.run([root/"bin/install-desktop", "--wake-at-login", "--phrase", "Hello Computer"], check=True)
+        custom = application_argv(Gio.DesktopAppInfo.new(desktop_id))
+        assert custom == [*launch, "--phrase", "Hello Computer"]
+        startup_file = Path.home()/"autostart"/desktop_id
+        startup = application_argv(Gio.DesktopAppInfo.new_from_filename(str(startup_file)))
+        assert startup == custom
+        with service(startup, env) as process:
+            wait_for(recording, "Custom wake did not open the virtual microphone", 18)
+            standby = "Voice wake · Hello Computer"
+            wait_for(lambda: label(standby), "Missing custom wake label")
+            play("mute")
+            time.sleep(2)
+            assert recording() and label(standby) and not drawn()
+            play("computer_clock")
+            wait_for(drawn, "Custom wake did not draw the clock", 10)
+            assert hyprctl("activewindow")["pid"] == fixture.pid
+            play("computer_mute")
+            wait_for(lambda: not recording(), "Custom wake could not mute", 10)
+            subprocess.run(custom, env=env, timeout=5, check=True)
+            wait_for(recording, "Custom shortcut didn't re-enable capture", 18)
+            wait_for(lambda: label(standby), "Lost the custom name after mute")
+            command("wake", "--phrase", "Hello Computer")
+            assert recording() and label(standby)
+            command("wake", "--phrase", "Good Morning")
+            wait_for(lambda: label("Voice wake · Good Morning"), "Didn't switch wake names", 18)
+            assert recording()
+            command("mute")
+            wait_for(lambda: not recording(), "Custom wake did not release the input")
+            command("stop")
+            assert process.wait(5) == 0
+        assert not running() and not recording()
+        assert hyprctl("activewindow")["pid"] == fixture.pid
+        subprocess.run([root/"bin/install-desktop", "--no-wake-at-login"], check=True)
+        assert not startup_file.exists() and application_argv(Gio.DesktopAppInfo.new(desktop_id)) == custom
+        print("PASS  Custom launcher rejected the old name, drew a clock, muted, resumed and changed names", flush=True)
+
+
 def check_recording():
     sys.path.insert(0, str(root/"tests"))
     from headless import service
@@ -216,6 +345,8 @@ try:
     wait_for(lambda: not running(), "Failed to stop the session")
     assert any(n["pid"] == fixture.pid and n["focused"] for n in leaf_windows())
     print("PASS  Visible clock, changing seconds hand, clear and shutdown on Wayland", flush=True)
+    if nested and Path("/cues").is_dir():
+        check_wake()
 finally:
     for proc in (primary, fixture):
         if proc and proc.poll() is None:

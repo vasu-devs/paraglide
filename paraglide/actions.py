@@ -67,7 +67,9 @@ def direct_input(text):
         if (move[2] or op == "drag") and re.match(r"[+-]?\d", coords):
             raise Problem("Give two whole coordinates for each position, for example “click at 30, 50”.")
     if m := re.fullmatch(r"(?:press|hit|shortcut|key) (?:the )?(.+?)(?: key)?", low):
-        key = re.sub(rf"\b({'|'.join(MODIFIERS)}), +", r"\1 ", m[1])
+        # Whisper writes spoken combinations as “Ctrl-S” or “Control,
+        # Shift, S”. Only split after a modifier. Keep button labels intact.
+        key = re.sub(rf"\b({'|'.join(MODIFIERS)})(?:, +| *[-‐‑–—] *)(?=\w)", r"\1 ", m[1])
         if (low.startswith(("shortcut ", "key ")) or "+" in key
                 or key.split()[0] in MODIFIERS or re.fullmatch(r"f(?:[1-9]|1[012])", key)
                 or key in {"delete", "home", "end", "page up", "page down", "insert", "esc"}):

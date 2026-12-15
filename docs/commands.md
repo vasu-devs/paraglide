@@ -194,6 +194,45 @@ The default folder is `~/Documents/ParaGlide`. Choose another with `--export-dir
 
 `./bin/setup-voice base.en` caches the English model. `./bin/paraglide listen` starts a session with voice on, or toggles voice if a session exists. `--wake Glide` filters incoming instructions. `--hands-free` lets direct, low-impact speech actions such as directional buttons run without review. Leave it off in shared spaces.
 
+### Voice wake
+
+Run `./bin/setup-wake` once. Run `./bin/paraglide doctor --check-wake` to load the detector and Whisper offline, decode silence and report the default input's mute state when available. It doesn't record audio. Then run `./bin/paraglide wake`. In a running session, **Ctrl+Shift+M** with ParaGlide focused, or the same `wake` command, enables standby. Repeating it leaves standby on.
+
+| Say | Effect |
+| --- | --- |
+| “Hey Glide, draw a clock” | Run one instruction and return to standby |
+| “Hey Glide” or “Hey Glide, turn on” | Wait for **Listening**, then begin one instruction within eight seconds |
+| “Hey Glide, go to sleep” | Cancel the turn. Keep the mic open for the next wake phrase. The computer stays on |
+| “Hey Glide, read my lips” | Stop the microphone and open the silent panel. You still choose when to start the camera |
+| “Hey Glide, mute the microphone” or “Hey Glide, stop listening” | Stop capture. Relaunch voice wake manually to use it again |
+
+**“Hey ParaGlide”** is another default trigger. To replace both names, run `./bin/paraglide wake --phrase "Hello Computer"`. This can switch a running session to a new phrase. Choose two to four English words with single spaces, up to 32 letters and spaces in total. Try distinctive words that are easy for you to pronounce. The custom phrase is visible in the launcher arguments. Very long phrases may run past the detector's 2.24-second window. The option lasts for this session. You can also pass `--phrase` to `doctor --check-wake`.
+
+Use `./bin/paraglide mute` to stop capture even when speech recognition fails. It leaves the session open and is safe to repeat. `./bin/paraglide cancel` interrupts the current task or listening window. If you see **Mic muted**, check Linux sound settings. With PipeWire and [wpctl](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html), the worker periodically checks the default source and releases the recorder on a detected mute. While it waits, unmuting in Linux resumes capture. Mute ParaGlide itself to prevent that.
+
+To wake inside another workspace, start it with `--standby`, for example `./bin/paraglide control --standby -- mousepad`. In an open document, say **“Hey Glide”**, wait for **Listening**, then say **“Type hello from London”**. Check the proposed text and approve it. Start another turn to say **“Press Control S”**. The private desktop understands transcriptions such as `Ctrl-S` and `Ctrl+S`. Check the window and shortcut before approving the save.
+
+Voice wake requires a review for app changes. It can't be combined with `--listen`, `--hands-free` or the older `listen --wake Glide` mode. That older option transcribes every turn before filtering text and allows an unprefixed stop. Standby requires the wake phrase for each new turn, including a spoken stop. You can always use the stop square.
+
+#### Optional launcher and login
+
+~~~sh
+./bin/install-desktop --voice-wake         # searchable shortcut, no automatic recording
+./bin/install-desktop --voice-wake --phrase "Hello Computer"
+./bin/install-desktop --wake-at-login     # also start microphone standby at sign-in
+./bin/install-desktop --no-wake-at-login  # remove just the login entry
+~~~
+
+Login uses [XDG Autostart](https://specifications.freedesktop.org/autostart/latest/). Your desktop must process these entries. Add `--phrase "Hello Computer"` to `--wake-at-login` to set both the launcher and login entry. Omitting it restores their default name. Changing the menu shortcut alone leaves any login entry untouched. Disabling login affects subsequent sign-ins. Use `./bin/paraglide mute` for an active session. Stop it before changing speech model or device.
+
+#### How it works
+
+Silero detects speech onset. A local [sherpa-onnx keyword model](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html) checks the beginning of the phrase on the CPU. For a candidate, Whisper also has to decode a matching name at the start. Following a successful wake without an instruction, the next utterance goes directly to Whisper. Only the instruction goes to the command handler. The microphone stays open between turns. A voice, playback or similar-sounding phrase can trigger an unintended command. See [recorded results and limitations](evidence.md#voice-wake).
+
+The installer fetches the English GigaSpeech 3.3M model from [k2-fsa](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models), checks the archive and five individual files against [the pinned hashes](../paraglide/wake_model.py) and tests the detector on silence. Keyword packages live in `.paraglide/wake`. The base speech setup works independently. Use `./bin/setup-wake --directory /path/to/new-folder` at first setup to store the detector elsewhere. Keep both locations in place.
+
+### Options
+
 | Option | Default | Effect |
 | --- | --- | --- |
 | `--speech-model` | `base.en` | Use a cached model name or local directory |
@@ -212,7 +251,7 @@ The default folder is `~/Documents/ParaGlide`. Choose another with `--export-dir
 
 For dictation with longer pauses, try `./bin/paraglide listen --pause 650`. The English command grammar still expects English even with multilingual transcription. New phrases can cancel unfinished tasks. The recorder bounds speech turns to about 24 seconds and drops old queued audio under sustained overload.
 
-Say **Cancel the task** or **Please stop** to interrupt, even with a wake phrase configured. A direct negative like **Don't click the button** cancels the pending request. Include the wake phrase for these negative instructions. You can always run `paraglide cancel` from a terminal.
+In standby, say **Hey Glide, cancel the task** or **Hey Glide, please stop** to interrupt. With continuous `listen`, you can say **Cancel the task** or **Please stop** even when using the `--wake` text filter. For a direct negative like **Don't click the button**, include any configured wake phrase. You can always run `paraglide cancel` from a terminal.
 
 Speech can miss a stop command. For an immediate interruption, use **Esc** while ParaGlide has focus or run `paraglide cancel`. The stop square ends the session and asks before closing private apps or discarding video edits.
 

@@ -81,6 +81,7 @@ class Overlay:
         self.config = config
         self.app = app
         self.session = Session(config, self.refresh, self.close)
+        self.session.open_lips = self.open_lips
         self.viewer = None
         try:
             if config.local:
@@ -295,6 +296,9 @@ class Overlay:
             if event.keyval == Gdk.KEY_Return and self.session.review and not self.review_blocked:
                 self.session.respond(True)
                 return True
+            if event.keyval in (Gdk.KEY_m, Gdk.KEY_M) and event.state & Gdk.ModifierType.SHIFT_MASK:
+                self.session.enable_wake()
+                return True
             if event.keyval == Gdk.KEY_m:
                 self.toggle_voice()
                 return True
@@ -320,8 +324,7 @@ class Overlay:
 
     def toggle_voice(self):
         if self.session.voice:
-            self.session.disable_voice()
-            self.session.editor = True
+            self.session.mute()
         else:
             self.session.enable_voice()
         self.refresh()
@@ -368,10 +371,24 @@ class Overlay:
         if s.closed or not hasattr(self, "canvas"):
             return
         self.canvas.queue_draw()
-        key = (self.w, self.h, s.editor, s.review, s.caption(), self.compact, s.keyboard, s.lips)
+        key = (self.w, self.h, s.editor, s.review, s.caption(), self.compact, s.keyboard, s.lips,
+               bool(s.voice), s.input_muted)
         if key == self._layout and not force:
             return
         self._layout = key
+        mic_label = "Mute microphone" if s.voice else "Turn on microphone"
+        if s.input_muted:
+            mic_label = "Stop waiting for an unmuted microphone"
+        elif s.config.standby:
+            phrase = s.config.phrase or "Hey Glide"
+            mic_label += " · " + (s.caption() if s.voice else f"Listen for “{phrase}”")
+            if s.voice and s.config.phrase:
+                mic_label += f" · {phrase}"
+        else:
+            mic_label += " · Ctrl+Shift+M to listen for “Hey Glide”"
+        for name in ("canopy", "mic"):
+            self.widgets[name].set_tooltip_text(mic_label)
+            self.widgets[name].get_accessible().set_name(mic_label)
         x = self.w//2
         self.zones = {}
         self.zones["canopy"] = (x-31, 11, 62, 58)
@@ -437,6 +454,16 @@ class Overlay:
             if s.aim:
                 p.paint_mark(cr, s.aim, w, h, header)
         p.canopy(cr, x, 42, 66+4*s.level, s.level)
+        if s.config.standby and s.voice:
+            cr.save()
+            cr.translate(x+21, 54)
+            cr.scale(.62, .62)
+            p.dot(cr, 0, 0, 18, p.INK)
+            draw_mic(cr, 0, 0, False)
+            if s.input_muted:
+                p.line(cr, -9, -9, 9, 9, p.INK, 5)
+                p.line(cr, -9, -9, 9, 9, p.PAPER, 2.2)
+            cr.restore()
         p.surface(cr, x-58, 69, 116, 35, 18, "#E7F3F5", .91)
         p.write(cr, s.caption(), x-14, 86.5, 12, p.INK, width=78, weight=600)
         p.dot(cr, x+40, 86.5, 10.3, p.INK)
@@ -450,7 +477,7 @@ class Overlay:
             self.draw_review(cr)
         elif s.editor:
             p.surface(cr, x-self.bar/2, 123, self.bar, 56, 28, p.INK, .97)
-            draw_mic(cr, x-self.bar/2+29, 151, s.voice is not None)
+            draw_mic(cr, x-self.bar/2+29, 151, bool(s.voice and not s.input_muted))
             bx = x+self.bar/2-29
             p.dot(cr, bx, 151, 18, p.ICE if self.entry.get_text().strip() else "#365660")
             col = p.INK if self.entry.get_text().strip() else p.ICE

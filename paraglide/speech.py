@@ -81,6 +81,21 @@ def probabilities(stream):
         yield frame, float(prob.item())
 
 
+def input_muted():
+    """Read PipeWire's default source state, if known. Never change it."""
+    if not shutil.which("pw-record") or not shutil.which("wpctl"):
+        return None
+    try:
+        result = subprocess.run(["wpctl", "get-volume", "@DEFAULT_AUDIO_SOURCE@"],
+                                env={**os.environ, "LC_ALL": "C"}, text=True,
+                                capture_output=True, timeout=.7)
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return None
+    if not result.returncode and result.stdout.startswith("Volume:"):
+        return "[MUTED]" in result.stdout
+    return None
+
+
 @contextmanager
 def source(wav_path):
     if wav_path:
@@ -99,7 +114,6 @@ def source(wav_path):
     try:
         yield lambda size: recorder.stdout.read(size*2)
     finally:
-        recorder.stdout.close()
         if recorder.poll() is None:
             recorder.terminate()
             try:
@@ -107,6 +121,7 @@ def source(wav_path):
             except subprocess.TimeoutExpired:
                 recorder.kill()
                 recorder.wait()
+        recorder.stdout.close()
 
 
 def transcribe(model, audio, args):
@@ -205,6 +220,7 @@ def decode_error(error, device):
 
 
 def run(args):
+    os.environ["ORT_DISABLE_TELEMETRY"] = "1"
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
     if args.device == "cuda":
@@ -215,7 +231,14 @@ def run(args):
         onnxruntime.disable_telemetry_events()
         import numpy as np
     except ImportError:
+        if args.standby:
+            raise ValueError("Voice wake needs offline speech and keyword models. Run bin/setup-wake.") from None
         raise ValueError("Voice needs an offline model. Run bin/setup-voice first.") from None
+    if args.standby:
+        if __package__ in (None, ""):
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from paraglide import wake, wake_model
+        detector = wake_model.load(phrase=args.phrase)
     try:
         model = WhisperModel(args.model, device=args.device, compute_type="int8" if args.device == "cpu" else "float16",
                              cpu_threads=args.threads, num_workers=1, local_files_only=True)
@@ -233,6 +256,8 @@ def run(args):
     if args.load_only:
         emit("available")
         return
+    if args.standby:
+        return wake.monitor(detector, model, args)
     # Two pairs absorb short bursts. A separate age limit prevents an
     # overloaded decoder from executing an old backlog of instructions.
     pending = queue.Queue(maxsize=4)
@@ -312,8 +337,14 @@ def main():
     parser.add_argument("--wav")
     parser.add_argument("--realtime", action="store_true", help="Pace a WAV like microphone audio.")
     parser.add_argument("--load-only", action="store_true")
+    parser.add_argument("--standby", action="store_true", help="Require local Hey Glide detection.")
+    parser.add_argument("--phrase", default="", help="English wake phrase for --standby.")
+    parser.add_argument("--watch-parent", action="store_true", help=argparse.SUPPRESS)
     try:
-        run(parser.parse_args())
+        args = parser.parse_args()
+        if args.phrase and not args.standby:
+            parser.error("--phrase needs --standby")
+        run(args)
     except (ValueError, OSError, wave.Error) as exc:
         emit("error", text=str(exc))
         return 1

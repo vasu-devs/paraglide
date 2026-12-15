@@ -79,9 +79,12 @@ def main(argv):
                     break
             time.sleep(.35)
             # The optional real CPU vision test may take several minutes
-            # on a two-core machine. Other suites retain their usual bound.
+            # on a two-core machine. A combined audio and video test also
+            # needs time to run the optional visual speech decoder.
             cpu_vision = len(argv) > 2 and pathlib.Path(argv[1]).name == "vision.py" and "--local-cpu" in argv
-            return subprocess.run(argv, env=env, timeout=360 if cpu_vision else 150).returncode
+            wake_clip = len(argv) > 1 and pathlib.Path(argv[1]).name == "wake_live.py" and pathlib.Path("/phrase.mp4").is_file()
+            timeout = 360 if cpu_vision else 225 if wake_clip else 150
+            return subprocess.run(argv, env=env, timeout=timeout).returncode
 
 
 if __name__ == "__main__":

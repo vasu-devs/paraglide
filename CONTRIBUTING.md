@@ -44,6 +44,99 @@ Add `--frames /tmp/new-test-folder` to save screenshots of the synthetic form to
 
 Add `--silent-clip /path/to/phrase.mp4` to exercise the installed lip reader on a short, single-speaker test video. The isolated session sees a read-only copy of the input path and the reader's runtime. A file supplies the camera frames. The harness never binds a camera. Use a clear phrase that produces at least two readings so the test can switch between them.
 
+## Voice wake
+
+The keyword checks use the real speech worker. Make a fresh set of synthetic test phrases with [Piper](https://huggingface.co/rhasspy/piper-voices/tree/58a8b9408e89ae616f72cdef2df05ebce43aa58d/en) and a local `en_US-lessac-medium.onnx` with its matching `.onnx.json`. Read the voice's model card before downloading it. The generator uses its own environment. No app launches, microphone capture or playback occur when generating or scoring files.
+
+~~~sh
+./bin/setup-wake
+./bin/paraglide doctor --check-wake
+work=$(mktemp -d)
+uv venv --python 3.12 "$work/tts"
+uv pip install --python "$work/tts/bin/python" --only-binary :all: \
+  piper-tts==1.9.1 onnxruntime==1.32.0 numpy==2.5.5 pathvalidate==3.3.1
+"$work/tts/bin/python" -I tests/wake_samples.py /path/to/en_US-lessac-medium.onnx "$work/cues"
+"$work/tts/bin/python" -I tests/wake_samples.py /path/to/en_US-lessac-medium.onnx "$work/challenge" --challenge
+.venv-voice/bin/python -I tests/wake_eval.py --details "$work/challenge"
+~~~
+
+To test more voices, pass multiple challenge folders. The generator accepts `--speaker` for multi-speaker voices, `--speed` for the length scale and `--seed` for the ONNX random seed. Each challenge folder has 14 intended triggers and 16 negatives. The scorer distinguishes five measurements.
+
+| Field | Meaning |
+| --- | --- |
+| `activated` | Positive clips with at least one listening cue or accepted transcript |
+| `correct` | Exactly one expected result, including the requested command |
+| `after_pause` | One listening cue followed by exactly the requested command in the same file |
+| `completed` | Sum of `correct` and `after_pause`. Repeated listening cues and extra commands don't count |
+| `false_clips` | Negative files with any unintended activation. `false_activations` counts all resulting listening cues and transcripts |
+
+For example, a single negative file can produce both a listening cue and a command. A keyword candidate by itself doesn't count as an activation. All scoring stops before execution.
+
+To reproduce the independent synthetic set, place the three medium Piper voices [Ryan](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/ryan/medium/MODEL_CARD), [Cori](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_GB/cori/medium/MODEL_CARD) and [L2-ARCTIC](https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/l2arctic/medium/MODEL_CARD) and their corresponding JSON files in one directory. Check each voice's terms, including the noncommercial dataset restrictions, before use. The other five L2-ARCTIC voices were used during development. The seed defaults to 1.
+
+~~~sh
+voices=/path/to/piper-voices
+generate="$work/tts/bin/python"
+"$generate" -I tests/wake_samples.py "$voices/en_US-ryan-medium.onnx" "$work/set/ryan" --challenge
+"$generate" -I tests/wake_samples.py "$voices/en_GB-cori-medium.onnx" "$work/set/cori" --challenge
+for id in 1 3 4 5 6 7 8 9 11 12 13 14 15 16 17 18 20 21 22; do
+  "$generate" -I tests/wake_samples.py "$voices/en_US-l2arctic-medium.onnx" \
+    "$work/set/l2arctic$id" --speaker "$id" --challenge
+done
+.venv-voice/bin/python -I tests/wake_eval.py "$work"/set/*
+~~~
+
+The second sample uses 24 more speakers. These come from the medium [VCTK](https://huggingface.co/rhasspy/piper-voices/blob/58a8b9408e89ae616f72cdef2df05ebce43aa58d/en/en_GB/vctk/medium/MODEL_CARD) and [LibriTTS-R](https://huggingface.co/rhasspy/piper-voices/blob/58a8b9408e89ae616f72cdef2df05ebce43aa58d/en/en_US/libritts_r/medium/MODEL_CARD) models. Each set uses the same prompts. The chosen speaker numbers are evenly spaced and fixed before scoring.
+
+~~~sh
+for i in $(seq 0 11); do
+  uk=$((9*i+4))
+  us=$((75*i+32))
+  "$generate" -I tests/wake_samples.py "$voices/en_GB-vctk-medium.onnx" \
+    "$work/fresh/vctk$uk" --speaker "$uk" --challenge
+  "$generate" -I tests/wake_samples.py "$voices/en_US-libritts_r-medium.onnx" \
+    "$work/fresh/libritts$us" --speaker "$us" --challenge
+done
+.venv-voice/bin/python -I tests/wake_eval.py "$work"/fresh/*
+~~~
+
+For custom names, use `--wake-only` and `--ordinary` with mono 16 kHz 16-bit PCM WAVs or folders of WAVs. Each positive file should contain one instance of the name with no command. Run the [Picovoice benchmark](https://github.com/Picovoice/wake-word-benchmark/tree/84919190fb1891bf0936dcb577d9268e467f876f/audio) locally by pointing `audio` at its extracted audio directory. Omit `--device cuda` to use the CPU.
+
+~~~sh
+audio=/path/to/wake-word-benchmark/audio
+.venv-voice/bin/python -I tests/wake_eval.py --device cuda --phrase "Smart Mirror" \
+  --wake-only "$audio/smart mirror" --ordinary "$audio/view glass" \
+  --ordinary "$audio/computer" --ordinary "$audio/jarvis" --ordinary "$audio/snowboy"
+~~~
+
+Swap the first two audio folders and set `--phrase "View Glass"` to test the second name. For the [OpenVoiceOS community dataset](https://github.com/OpenVoiceOS/ovos-ww-community-dataset/tree/914a79326fbee6bbadbb67cd177a0634c625d6da), use only 16 kHz mono 16-bit PCM WAVs named in the contributor licences. The sample uses 56 files in `wake-words/en/hey_chatterbox`, 10 in `wake-words/en/hey_computer` and 40 in `not-wake-words/en`. Test each name separately with the remaining two folders as negatives.
+
+For a longer negative test, get the unmodified `test-other.tar.gz` from [LibriSpeech, OpenSLR 12](https://www.openslr.org/12/). This English audiobook corpus is by Vassil Panayotov, Guoguo Chen, Daniel Povey and Sanjeev Khudanpur, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Install the `flac` command. The scorer checks the [archive digest](https://github.com/pytorch/audio/blob/main/src/torchaudio/datasets/librispeech.py), decodes a single temporary WAV at a time and resets the detector between clips. No audio leaves the machine.
+
+~~~sh
+.venv-voice/bin/python -I tests/wake_eval.py --librispeech /path/to/test-other.tar.gz
+~~~
+
+With the [PipeWire prerequisites](#optional-checks), run the following checks separately. They create a private microphone, speakers and session bus in a fresh namespace. The first checks Linux mute and unmute, timeouts, cancellation, consent, lip reading and recorder shutdown. The last reads compositor pixels and exercises installed shortcuts. It needs the [nested Hyprland prerequisites](#nested-hyprland). Keep generated audio and local recordings out of the repository.
+
+~~~sh
+/usr/bin/python3 tests/pipewire.py --wake "$work/cues" "$work/frames"
+/usr/bin/python3 tests/pipewire.py --wake "$work/cues" "$work/editor" --editor
+/usr/bin/python3 -I tests/hyprland.py --render-node /dev/dri/renderD128 --nvidia /dev/nvidia0 \
+  --wake-cues "$work/cues" --frames "$work/compositor"
+~~~
+
+The separate `--editor` check needs headless Sway, grim, Mousepad and the private desktop tools from [Local checks](#local-checks). It uses a disposable file. The wake word must precede the paste and the save shortcut, and each operation needs a separate approval. The harness compares the bytes on disk with the approved text.
+
+Add `--silent-clip /path/to/phrase.mp4` to the PipeWire command to go through the real lip reader after “Hey Glide, read my lips”. Use a [short clip](#nested-hyprland) and the installed visual speech models. The harness checks that inserting the reading leaves an unsent draft and the other app's field stays unchanged.
+
+To reproduce the human-speech test, add `--human "$audio/smart mirror/007b3f76-b1a0-4c5c-aeb9-d9422a36f666.wav" "$work/requests.wav"` to the PipeWire command. Supply a local copy of the reference video you may use. Start after the introduction, in the pause before the first instruction. The following 14.3 seconds include four requests. Only the first should reach the app.
+
+~~~sh
+ffmpeg -nostdin -v error -ss 456.5 -i /path/to/reference.mp4 -t 14.3 \
+  -vn -ar 16000 -ac 1 -c:a pcm_s16le -n "$work/requests.wav"
+~~~
+
 ## Optional checks
 
 For the [visual speech checks](docs/silent-input.md#repeat-the-checks), supply local media you have permission to use. The default GTK test injects a transcript. The optional test runs the installed model on both a file and a file-backed substitute for the camera. Never put face images, mouth crops, transcripts, raw recordings or downloaded checkpoints in a commit or a CI artifact.
@@ -143,6 +236,7 @@ This measures command interpretation at a 448 ms pause, using identical WAVs acr
 
 - `cli.py` and `ui.py` own the single-instance launcher and GTK windows. The overlay's input region covers its actual controls.
 - `speech.py` runs in a separate Python environment. A voice activity detector and a bounded decoder queue feed the main session through JSON lines.
+- `wake.py` gates the recorder's output in standby and times out single turns. `wake_model.py` verifies the keyword model and builds the keyword list in memory.
 - `lip_ui.py` owns the silent draft and camera approval. `lip_stream.py` supplies only pixels to `lip_worker.py`. Landmark alignment and the visual encoder run there. `lip_decode.py` combines frame scores with visual attention and local word prediction.
 - `intent.py` handles direct phrases and quotes. `scene.py` holds undoable state. `paint.py` draws both the live surface and SVG output.
 - `session.py` owns cancellation, reviews, worker lifetime and recent context. `task.py` runs a short-lived worker for app actions.

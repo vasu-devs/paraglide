@@ -28,6 +28,12 @@ instruction marks and callouts, belongs to the underlying app. Use native
 keyboard entry on demand. Do not synthesize physical pointer movement.
 On an uncomposited display, keep a small opaque fallback window.
 
+In standby the canopy carries a microphone badge. The label shows the wake
+name, **Listening** for a turn, or **Mic muted** while waiting for Linux.
+Custom names appear in a temporary prompt and the accessible microphone
+label. A crossed mic distinguishes system mute. Stopping the worker removes
+the badge. The overlay keeps its existing position and input region.
+
 The outlined mouth beside the mic opens a temporary silent input panel.
 Keep the preview, recording indicator and editable alternatives in the existing
 surface. The camera and mic states must be legible without relying on colour.

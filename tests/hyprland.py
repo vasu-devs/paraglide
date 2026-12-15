@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--nvidia", type=Path, help="Optional NVIDIA rendering device such as /dev/nvidia0")
     parser.add_argument("--frames", type=Path, help="New folder for synthetic test screenshots")
     parser.add_argument("--reference", type=Path, help="Also test the spoken directions on the second display")
+    parser.add_argument("--wake-cues", type=Path, help="Check Hey Glide with isolated test speech on the second display")
     parser.add_argument("--silent-clip", type=Path, help="Exercise the installed lip reader on a local test clip")
     args = parser.parse_args()
     if os.geteuid() == 0 or sys.flags.optimize:
@@ -73,20 +74,9 @@ def main():
         for name in ("bin", "assets", "paraglide", "tests"):
             cmd += ["--ro-bind", str(ROOT/name), "/app/"+name]
         if args.silent_clip:
-            sys.path.insert(0, str(ROOT))
-            from paraglide import lip_model
-            if not args.silent_clip.is_file() or not lip_model.installed() or not lip_model.verify():
-                parser.error("Supply a local file and run bin/setup-lips first.")
-            cmd += ["--dir", "/app/.paraglide", "--ro-bind", str(lip_model.RUNTIME.resolve()),
-                    "/app/.paraglide/lips", "--ro-bind", str(args.silent_clip.resolve()), "/phrase.mp4"]
-            python = lip_model.python()
-            # uv links the venv to a standalone interpreter. Only mount
-            # that interpreter tree, never its parent directory or HOME.
-            if python.is_symlink() and not str(python.resolve()).startswith("/usr/"):
-                link = python.readlink()
-                if not link.is_absolute() or not link.parents[1].name.startswith("cpython-3.12"):
-                    parser.error("This test needs a uv-managed CPython 3.12 interpreter or a system Python.")
-                cmd += ["--ro-bind", str(python.resolve().parents[1]), str(link.parents[1])]
+            sys.path.insert(0, str(ROOT/"tests"))
+            from pipewire import silent_mounts
+            cmd += ["--dir", "/app/.paraglide", *silent_mounts(args.silent_clip)]
         if args.frames:
             args.frames.mkdir(mode=0o700)
         audio = []
@@ -103,6 +93,13 @@ def main():
                             str(args.reference.resolve()), "-vn", "-ar", "16000", "-ac", "1",
                             "-c:a", "pcm_s16le", str(wav)], check=True)
             audio = audio_mounts(wav, *voice_files("base.en"))
+        if args.wake_cues:
+            sys.path.insert(0, str(ROOT/"tests"))
+            from pipewire import audio_mounts, wake_mounts
+            from replay import voice_files
+            if not audio:
+                audio = audio_mounts(None, *voice_files("base.en"))
+            audio += wake_mounts(args.wake_cues)
         for scale in ("1", "1.25"):
             output = []
             if args.frames:
@@ -113,7 +110,7 @@ def main():
                 output += audio
             subprocess.run([*cmd, *output, "--", PY, "-I", "tests/hyprland.py",
                             "--nested", scale, str(args.render_node)], check=True,
-                           stdin=subprocess.DEVNULL, timeout=270 if args.silent_clip else 120)
+                           stdin=subprocess.DEVNULL, timeout=(270 if args.silent_clip else 120) + (70 if args.wake_cues else 0))
 
 
 def wait_for(test, process):
@@ -180,10 +177,11 @@ def nested(scale, render_node):
         if shutil.which("meld", path=env["PATH"]):
             subprocess.run([PY, "-I", "tests/meld.py", "--nested", scale],
                            env=env, check=True, timeout=30)
-        if Path("/input.wav").is_file():
+        wake = Path("/cues").is_dir()
+        if Path("/input.wav").is_file() or wake:
             env.update(PIPEWIRE_RUNTIME_DIR=home, PIPEWIRE_REMOTE="pipewire-0",
                        PARAGLIDE_VOICE_ENV="/voice", OMP_NUM_THREADS="2", OPENBLAS_NUM_THREADS="1")
-        subprocess.run([PY, "-I", "tests/wayland.py", "--nested"], env=env, check=True, timeout=70)
+        subprocess.run([PY, "-I", "tests/wayland.py", "--nested"], env=env, check=True, timeout=140 if wake else 70)
         if scale == "1.25" and Path("/phrase.mp4").is_file():
             subprocess.run([PY, "-I", "tests/lips.py", "--clip", "/phrase.mp4"], env=env, check=True, timeout=150)
 

@@ -29,6 +29,9 @@ try:
         assert p.poll() is None
         time.sleep(.05)
     assert running()
+    secondary("mute")
+    secondary("mute")
+    assert p.poll() is None and running()
     for argv in (["--target", "Another app", "ask", "Clear"], ["control"], ["video"]):
         refused = subprocess.run([program, *argv], timeout=5)
         assert refused.returncode == 2
@@ -45,6 +48,7 @@ try:
     assert p.wait(5) == 0
     assert not running()
     secondary("stop")
+    secondary("mute")
     assert not running()
     print("PASS  Single instance, forwarded instruction, private SVG file, cancellation, toggle and stop")
 finally:
@@ -56,7 +60,7 @@ from paraglide.chooser import GLib, application_argv
 from picker import Gio
 
 control_id = "io.github.vasu_devs.ParaGlide.Control.desktop"
-subprocess.run([root/"bin/install-desktop", "--vision"], check=True)
+subprocess.run([root/"bin/install-desktop", "--vision", "--voice-wake"], check=True)
 main_id = "io.github.vasu_devs.ParaGlide.desktop"
 main = Gio.DesktopAppInfo.new(main_id)
 assert main and "Lips" in Gio.DesktopAppInfo.list_actions(main)
@@ -65,6 +69,15 @@ launcher = GLib.KeyFile()
 launcher.load_from_file(str(Path.home()/"applications"/main_id), GLib.KeyFileFlags.NONE)
 _, silent = GLib.shell_parse_argv(launcher.get_string("Desktop Action Lips", "Exec"))
 assert silent == [program, "lips"]
+for name in ("Wake", "Mute"):
+    assert name in Gio.DesktopAppInfo.list_actions(main)
+    _, command = GLib.shell_parse_argv(launcher.get_string("Desktop Action "+name, "Exec"))
+    assert command == [program, name.lower()]
+wake = Gio.DesktopAppInfo.new("io.github.vasu_devs.ParaGlide.Wake.desktop")
+assert wake and wake.get_name() == "ParaGlide Wake"
+assert application_argv(wake) == [program, "wake"]
+assert Gio.DesktopAppInfo.get_action_name(wake, "Mute") == "Mute microphone"
+print("PASS  Installed Wake and Mute actions, searchable launcher and idempotent mute")
 entry = Gio.DesktopAppInfo.new(control_id)
 assert entry and entry.get_name() == "ParaGlide Control"
 control = application_argv(entry)

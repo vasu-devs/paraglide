@@ -3,6 +3,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -23,10 +24,32 @@ def main():
                          help="Also install ParaGlide Control for private apps with a local vision model.")
     cli.add_argument("--cuda-voice", action="store_true",
                      help="With --vision, use the cached large-v3-turbo speech model on CUDA when unmuted.")
+    cli.add_argument("--voice-wake", action="store_true",
+                     help="Also add a searchable ParaGlide Wake shortcut. Launching it opens the mic.")
+    cli.add_argument("--phrase", metavar="WORDS",
+                     help="Choose a phrase for --voice-wake or --wake-at-login, e.g. 'Hello Computer'.")
+    startup = cli.add_mutually_exclusive_group()
+    startup.add_argument("--wake-at-login", action="store_true",
+                         help="Opt in to microphone standby at graphical sign-in via XDG Autostart.")
+    startup.add_argument("--no-wake-at-login", action="store_true",
+                         help="Remove this checkout's standby login entry. Leave the menu and this session alone.")
     options = cli.parse_args()
     if options.cuda_voice and not options.vision:
         cli.error("--cuda-voice applies to the --vision shortcut")
+    if options.remove and (options.voice_wake or options.wake_at_login):
+        cli.error("--remove already covers the wake and login shortcuts")
+    if options.no_wake_at_login and (options.vision or options.voice_wake or options.remove):
+        cli.error("use --no-wake-at-login on its own")
     root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root))
+    from paraglide.wake_model import DEFAULT, validate
+    if options.phrase is not None:
+        if not (options.voice_wake or options.wake_at_login):
+            cli.error("--phrase needs --voice-wake or --wake-at-login")
+        try:
+            validate(options.phrase)
+        except ValueError as exc:
+            cli.error(str(exc))
     if any(ord(c) < 32 for c in str(root)):
         cli.error("Use a directory without control characters.")
     data = Path(os.getenv("XDG_DATA_HOME") or Path.home()/".local/share")
@@ -34,11 +57,24 @@ def main():
         cli.error("XDG_DATA_HOME must be absolute.")
     launcher = Path.home()/".local/bin/paraglide"
     entry = data/"applications/io.github.vasu_devs.ParaGlide.desktop"
+    config = Path(os.getenv("XDG_CONFIG_HOME") or Path.home()/".config")
+    if not config.is_absolute():
+        cli.error("XDG_CONFIG_HOME must be absolute.")
+    login = config/"autostart/io.github.vasu_devs.ParaGlide.Wake.desktop"
     program = root/"bin/paraglide"
     icon = str(root/"assets/icon.svg").replace("\\", "\\\\")
     lips = f"""[Desktop Action Lips]
 Name=Read lips
 Exec={quoted(program)} lips
+
+"""
+    wake = f"""[Desktop Action Wake]
+Name=Listen for Hey Glide
+Exec={quoted(program)} wake
+
+[Desktop Action Mute]
+Name=Mute microphone
+Exec={quoted(program)} mute
 
 """
     contents = f"""[Desktop Entry]
@@ -50,13 +86,13 @@ Icon={icon}
 Terminal=false
 StartupNotify=false
 Categories=Utility;Accessibility;
-Actions=Listen;Lips;Control;Video;Stop;
+Actions=Listen;Wake;Mute;Lips;Control;Video;Stop;
 
 [Desktop Action Listen]
 Name=Toggle voice
 Exec={quoted(program)} listen
 
-{lips}[Desktop Action Control]
+{wake}{lips}[Desktop Action Control]
 Name=Control an app
 Exec={quoted(program)} control
 
@@ -68,9 +104,47 @@ Exec={quoted(program)} video
 Name=End session
 Exec={quoted(program)} stop
 """
-    # Only an exact v0.1 launcher from this checkout may be upgraded.
-    previous = contents.replace(lips, "").replace(";Lips;", ";").replace("spoken, silent or", "spoken or")
+    # Only exact earlier launchers from this checkout may be upgraded.
+    v2 = contents.replace(wake, "").replace(";Wake;Mute;", ";")
+    v1 = v2.replace(lips, "").replace(";Lips;", ";").replace("spoken, silent or", "spoken or")
     entries = {entry: contents}
+    shortcut = entry.with_name(login.name)
+
+    def wake_entry(path, phrase):
+        name = phrase or DEFAULT
+        args = f" --phrase {quoted(phrase)}" if phrase else ""
+        if path == login:
+            return f"""[Desktop Entry]
+Type=Application
+Name=ParaGlide Wake
+Comment=Listen locally for {name} at sign-in
+Exec={quoted(program)} wake{args}
+Terminal=false
+StartupNotify=false
+"""
+        return f"""[Desktop Entry]
+Type=Application
+Name=ParaGlide Wake
+Comment=Use the microphone to listen locally for {name}
+Exec={quoted(program)} wake{args}
+Icon={icon}
+Terminal=false
+StartupNotify=false
+Categories=Utility;Accessibility;
+Keywords=voice;microphone;{name};
+Actions=Mute;
+
+[Desktop Action Mute]
+Name=Mute microphone
+Exec={quoted(program)} mute
+"""
+
+    if options.voice_wake or options.wake_at_login or options.remove:
+        entries[shortcut] = wake_entry(shortcut, options.phrase)
+    if options.wake_at_login or options.no_wake_at_login or options.remove:
+        entries[login] = wake_entry(login, options.phrase)
+    if options.no_wake_at_login:
+        entries = {login: entries[login]}
     control = entry.with_name("io.github.vasu_devs.ParaGlide.Control.desktop")
     profiles = ()
     if options.vision or options.remove:
@@ -90,11 +164,22 @@ Categories=Utility;Accessibility;
     for path, expected in entries.items():
         if not path.is_symlink() and path.is_file():
             current = path.read_bytes()
-            choices = profiles if path == control else (expected, previous)
+            if path in (shortcut, login):
+                # Recover the old choice solely to compare the entire file
+                # against a known template, including the checkout's path.
+                match = re.search(rb' wake --phrase "([A-Za-z ]{3,32})"\n', current)
+                previous = match[1].decode("ascii") if match else None
+                choices = (wake_entry(path, previous),)
+            elif path == entry:
+                choices = (expected, v1, v2)
+            else:
+                choices = profiles
             if any(current == value.encode() for value in choices):
                 owned[path] = current
-    if options.remove:
-        if linked:
+    if options.remove or options.no_wake_at_login:
+        if options.no_wake_at_login and os.path.lexists(login) and login not in owned:
+            cli.error(f"Leaving a different login entry untouched at {login}")
+        if options.remove and linked:
             launcher.unlink()
             print("Removed", launcher)
         for path in owned:
@@ -106,11 +191,11 @@ Categories=Utility;Accessibility;
         if (path.exists() or path.is_symlink()) and not ours:
             cli.error(f"Leaving an existing file untouched at {path}")
     launcher.parent.mkdir(parents=True, exist_ok=True)
-    entry.parent.mkdir(parents=True, exist_ok=True)
     if not linked:
         launcher.symlink_to(program)
     print("Launcher", launcher)
     for path, expected in entries.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
         if path not in owned:
             with path.open("x") as f:
                 f.write(expected)
@@ -125,7 +210,7 @@ Categories=Utility;Accessibility;
                 os.replace(scratch.name, path)
             finally:
                 Path(scratch.name).unlink(missing_ok=True)
-        print("Application menu", path)
+        print("Microphone standby at sign-in" if path == login else "Application menu", path)
     print("Keep this folder in place", root)
 
 

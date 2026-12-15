@@ -265,6 +265,24 @@ def parse(original: str) -> Command:
     return Command("ask", text=original.strip())
 
 
+def wake_control(text: str) -> str:
+    """Match a complete microphone instruction, never a substring of a draft."""
+    value = strip_intro(text).casefold().rstrip(" !?,.")
+    value = re.sub(r"[, ]+please$", "", value)
+    if value in {"turn on", "wake up", "listen", "start listening", "turn on voice",
+                 "turn on the microphone", "turn on the mic", "turn the mic on", "turn the microphone on"}:
+        return "arm"
+    if value in {"mute", "mute yourself", "mute the microphone", "mute microphone",
+                 "mute the mic", "mute mic", "stop listening", "turn off the microphone",
+                 "turn off the mic", "turn off voice", "turn off"}:
+        return "mute"
+    if value in {"go to sleep", "go back to sleep", "stand by", "standby"}:
+        return "standby"
+    if value in {"read my lips", "read lips", "switch to lip reading", "start lip reading"}:
+        return "lips"
+    return ""
+
+
 def voice_text(text: str, wake: str = "") -> str:
     value = text.strip()
     interrupt = strip_intro(value).casefold().rstrip(" .!?,")

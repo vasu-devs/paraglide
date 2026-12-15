@@ -38,6 +38,8 @@ class Input(unittest.TestCase):
         self.assertEqual(prepare(parse("press F12"), 640, 480)["keys"], ["F12"])
         self.assertEqual(parse("press Delete").op, "shortcut")
         self.assertEqual(parse("press Submit").op, "click")
+        self.assertEqual(parse("click Control-Panel"), Command("click", "Control-Panel"))
+        self.assertEqual(parse("press Sign-in"), Command("click", "Sign-in"))
         for value in ("Ctrl + Shift", "Ctrl+Ctrl+a", "alt key S", "F25", "a b", "Super"):
             with self.subTest(value=value), self.assertRaises(Problem):
                 key_names(value)
@@ -47,6 +49,9 @@ class Input(unittest.TestCase):
                 ("Click at thirty percent, fifty percent.", "click at 30 50"),
                 ("Right, click at, 30%, 50%.", "right click at 30 50"),
                 ("Press Control, Shift, S.", "press ctrl+shift+s"),
+                ("Press Ctrl-S.", "press ctrl+s"),
+                ("Press Ctrl‑Shift–S.", "press ctrl+shift+s"),
+                ("Press Control - S.", "press ctrl+s"),
                 ("Right-click at zero, one hundred.", "right click 0 100"),
                 ("Drag from ten, forty to seventy two, fifty.", "drag 10 40 to 72 50"),
                 ("Double click at two hundred and six, twenty-four pixels.", "double click 206 24 px"),

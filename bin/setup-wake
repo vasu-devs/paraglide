@@ -1,0 +1,94 @@
+#!/usr/bin/python3 -I
+"""Install the optional offline Hey Glide detector and a speech model. No recorder is opened."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from paraglide.wake_model import ARCHIVE, DEPS, FILES, MODEL, RUNTIME, URL, installed, matches
+
+
+def weights(work):
+    archive = work/"wake.tar.bz2"
+    subprocess.run(["curl", "-q", "--proto", "=https", "--proto-redir", "=https", "--fail",
+                    "--silent", "--show-error", "--location", "--connect-timeout", "12",
+                    "--max-time", "240", "--max-filesize", str(ARCHIVE[0]), "--output", archive, URL],
+                   check=True)
+    if not matches(archive, ARCHIVE):
+        raise ValueError("Unexpected size or checksum for the keyword model.")
+    # Never extract a path supplied by an archive. Skip sample audio and unused variants.
+    with tarfile.open(archive, "r:bz2") as bundle:
+        for name, spec in FILES.items():
+            member = bundle.getmember(f"{MODEL}/{name}")
+            if not member.isfile() or member.size != spec[0]:
+                raise ValueError(f"Unexpected archive member for {name}.")
+            with bundle.extractfile(member) as data, (work/name).open("xb") as out:
+                shutil.copyfileobj(data, out)
+            if not matches(work/name, spec):
+                raise ValueError(f"Checksum mismatch for {name}.")
+    archive.unlink()
+
+
+def probe(python, folder, env):
+    subprocess.run([python, "-I", "-c",
+                    "import sys, pathlib, onnxruntime as ort; ort.disable_telemetry_events(); "
+                    "sys.path.insert(0, sys.argv[1]); from paraglide.wake_model import load; "
+                    "load(pathlib.Path(sys.argv[2]))", ROOT, folder], env=env, check=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("model", nargs="?", default=os.getenv("PARAGLIDE_SPEECH_MODEL", "base.en"))
+    parser.add_argument("--directory", type=Path, help="Use a new folder and link this checkout to it.")
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        parser.error("Run as a regular user.")
+    if RUNTIME.parent.is_symlink():
+        parser.error("Won't write to a linked runtime directory.")
+    dest = args.directory.expanduser().absolute() if args.directory else RUNTIME
+    if os.path.lexists(RUNTIME) and RUNTIME.resolve() != dest.resolve():
+        parser.error(f"A different location is already configured at {RUNTIME}.")
+    if os.path.lexists(dest) and not installed(dest):
+        parser.error(f"Leaving an unverified location untouched at {dest}.")
+    python = Path(os.environ.get("PARAGLIDE_VOICE_ENV", ROOT/".venv-voice"))/"bin/python"
+    env = {**os.environ, "ORT_DISABLE_TELEMETRY": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
+           "OMP_NUM_THREADS": "2", "OPENBLAS_NUM_THREADS": "1", "UV_CONCURRENT_INSTALLS": "1"}
+    if (not python.is_file() or subprocess.run(
+            [python, "-I", ROOT/"paraglide/speech.py", "--load-only", "--model", args.model],
+            env=env, stdout=subprocess.DEVNULL).returncode):
+        subprocess.run([ROOT/"bin/setup-voice", args.model], env=env, check=True)
+    if not os.path.lexists(dest):
+        if not all(shutil.which(cmd) for cmd in ("curl", "uv")):
+            parser.error("Install curl and uv first. See README.md.")
+        dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix=".wake-", dir=dest.parent) as tmp:
+            work = Path(tmp)/"runtime"
+            work.mkdir(mode=0o700)
+            print("Checking the English keyword model and installing the local detector.", flush=True)
+            weights(work)
+            subprocess.run(["uv", "--no-config", "pip", "install", "--only-binary", ":all:",
+                            "--python", python, "--target", work/"deps", "--link-mode", "copy",
+                            "--no-deps", *DEPS], check=True, env=env)
+            probe(python, work, env)
+            if os.path.lexists(dest):
+                raise ValueError(f"Leaving the new location untouched at {dest}.")
+            work.rename(dest)
+    else:
+        probe(python, dest, env)
+    if not os.path.lexists(RUNTIME):
+        RUNTIME.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        RUNTIME.symlink_to(dest, target_is_directory=True)
+    print("Voice wake installed. Run bin/paraglide wake to listen for “Hey Glide”.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as exc:
+        sys.exit(f"Couldn't set up voice wake ({exc}).")

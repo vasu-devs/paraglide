@@ -39,7 +39,7 @@ cd paraglide
 
 Click the field, type **Draw a clock**, and press Enter. Click the status pill to type **Show ideas for a Swiss railway clock**, then **Apply those**. The clock keeps time as each change is checked off. **Export SVG** saves the current frame in `~/Documents/ParaGlide`.
 
-Run `./bin/install-desktop` to link this checkout into your application menu and `~/.local/bin`. Open **ParaGlide** to toggle the overlay. Desktops with launcher actions also offer **Toggle voice**, **Read lips**, **Control an app**, **Edit a video** and **End session**. Keep the checkout in place. `./bin/install-desktop --remove` removes the launcher and menu entry. It doesn't change shortcuts or enable autostart.
+Run `./bin/install-desktop` to link this checkout into your application menu and `~/.local/bin`. Open **ParaGlide** to toggle the overlay. Desktops with launcher actions also offer **Toggle voice**, **Listen for Hey Glide**, **Mute microphone**, **Read lips**, **Control an app**, **Edit a video** and **End session**. Keep the checkout in place. The installer leaves your keybindings alone and starts nothing by default.
 
 ## Read lips
 
@@ -73,7 +73,25 @@ Say **Can you hear me?**, **Write that in red**, **Make it way bigger**, then **
 
 <img src="docs/images/bigger.png" width="720" alt="The red, enlarged spoken reply captured from ParaGlide during audio replay">
 
-For a shared room, start with `./bin/paraglide listen --wake Glide`. Say “Glide” before each command. Stop and end-session commands still work without it. A wake phrase filters decoded speech. The recorder stays open until you mute or end the session.
+### Wake by voice
+
+Say **“Hey Glide, draw a clock”**. Or say **“Hey Glide”**, wait for **Listening**, then give one instruction within eight seconds. ParaGlide returns to standby after that turn. The wake service needs an open microphone, including while it waits. It starts only when you enable it.
+
+~~~sh
+./bin/setup-wake
+./bin/paraglide doctor --check-wake
+./bin/paraglide wake
+~~~
+
+Setup needs `curl`, `uv` and the audio tools above. It installs both the speech model and a small English keyword detector. The check uses generated silence and never opens a microphone. When the badge says **Mic muted**, unmute your input in Linux sound settings if you want voice wake.
+
+<img src="docs/images/wake.png" alt="ParaGlide back in standby after answering the spoken question Can you hear me?">
+
+- **“Hey Glide, turn on”** opens one turn. **“Hey Glide, read my lips”** releases the mic and opens silent input with the camera off.
+- **“Hey Glide, mute the microphone”** closes the recorder. You can always click the canopy or run `./bin/paraglide mute`. Once muted, start voice wake manually.
+- Prefer a different name? Run `./bin/paraglide wake --phrase "Hello Computer"`. This replaces the default triggers.
+
+For a searchable **ParaGlide Wake** shortcut, run `./bin/install-desktop --voice-wake`. Starting at login is a [separate opt-in](docs/commands.md#voice-wake). Audio is processed locally. Another voice or a recording can trigger a command, and similar names can be confused. See [measured errors](docs/evidence.md#voice-wake) before using it in a shared room.
 
 For names Whisper often mishears, try `./bin/paraglide listen --vocabulary "Aster, Wayland"`. Longer sentences work better with a larger silence gap, for example `--pause 1408`. That trades response speed for fewer split instructions.
 
@@ -130,7 +148,7 @@ For requests like “Point out where the recipient’s email address belongs”,
 
 To work with unlabelled objects, end the current session and run `./bin/paraglide control --local --vision`. Choose an app, then try **Click the blue square** or **Drag the blue square onto the yellow circle**. Check the proposed position before approving. You can add `--listen` to speak.
 
-For a shortcut after model setup, run `./bin/install-desktop --vision`. Search the application menu for **ParaGlide Control**. It opens the same picker with local vision enabled and the microphone off. Click the canopy to speak. The regular **ParaGlide** entry stays unchanged. `./bin/install-desktop --remove` removes both entries and the command link from this checkout.
+For a shortcut after model setup, run `./bin/install-desktop --vision`. Search the application menu for **ParaGlide Control**. It opens the same picker with local vision enabled and the microphone off. Click the canopy to speak. The regular **ParaGlide** entry stays unchanged. `./bin/install-desktop --remove` removes this checkout's unmodified launchers, including its optional login entry and command link.
 
 On a compatible NVIDIA system, [test GPU speech](docs/commands.md#gpu-speech) and cache `large-v3-turbo` first. Then run `./bin/install-desktop --vision --cuda-voice` to use it in **ParaGlide Control**. Running `./bin/install-desktop --vision` again restores the default voice settings. Neither launcher starts recording on its own.
 

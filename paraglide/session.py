@@ -16,10 +16,11 @@ from pathlib import Path
 from gi.repository import GLib
 
 from .controls import short
-from .intent import LOCAL, Command, Problem, sequence, spoken, voice_text
+from .intent import LOCAL, Command, Problem, sequence, spoken, voice_text, wake_control
 from .scene import Mark, Scene, State
 
 ROOT = Path(__file__).resolve().parent.parent
+MUTED = "Unmute your mic in Linux to use voice wake."
 TASK_BOOT = (
     "import sys;sys.path.insert(0,sys.argv[1]);"
     "from paraglide.task import main;raise SystemExit(main())"
@@ -36,10 +37,15 @@ def speech_python():
 
 
 def voice_argv(config):
-    return [speech_python(), "-I", str(ROOT / "paraglide/speech.py"),
+    argv = [speech_python(), "-I", str(ROOT / "paraglide/speech.py"),
             "--model", config.speech_model, "--language", config.language,
             "--device", config.device, "--pause", str(config.pause), "--beam", str(config.beam),
             "--threads", str(config.threads), "--vocabulary=" + config.vocabulary]
+    if config.standby or config.check_wake:
+        argv += ["--standby", "--watch-parent"]
+        if config.phrase:
+            argv += ["--phrase", config.phrase]
+    return argv
 
 
 class Worker:
@@ -136,6 +142,9 @@ class Session:
         self.closing_desk = False
         self.closed = False
         self.listening = False
+        self.input_muted = False
+        self.awake = False
+        self.open_lips = None
         self.speaking = False
         self.decoding = False
         self.level = 0.
@@ -171,10 +180,18 @@ class Session:
         if self.scene.state.mapping:
             return "Mapping…" if self.map_worker else "Live map"
         if self.voice:
+            if self.input_muted:
+                return "Mic muted"
             if not self.listening:
                 return "Starting…"
             if self.decoding and not self.speaking:
                 return "Decoding…"
+            if self.config.standby and not self.awake:
+                if self.speaking:
+                    return "Checking…"
+                if self.config.phrase:
+                    return "Voice wake"
+                return "“Hey Glide”"
             return "Listening"
         return "ParaGlide" if self.editor else "Type a task"
 
@@ -263,6 +280,7 @@ class Session:
 
     def interrupt(self):
         self._speech_cutoff = time.monotonic()
+        self.disarm()
         if self.scene.state.mapping:
             self.scene.do(Command("map_end"))
         self._conversation = False
@@ -281,6 +299,8 @@ class Session:
             steps = spoken(text, wake) if natural else sequence(text)
             if not steps:
                 return
+            if source != "speech":
+                self.disarm()
             if natural and self.review and steps[0].op not in ("stop", "quit"):
                 return  # A transcript is never consent.
             if len(steps) > 1 and any(step.op == "map_start" for step in steps):
@@ -453,6 +473,8 @@ class Session:
         self.refresh()
 
     def respond(self, yes):
+        previous = self._speech_cutoff
+        self.disarm()
         if self.closing_desk:
             if yes:
                 self.stop(force=True)
@@ -461,7 +483,6 @@ class Session:
                 self.note("Kept the video open." if self.video else "Control stopped. Your app is still open.", 1.5)
             return
         if self.video and self.video.pending:
-            previous = self._speech_cutoff
             self._speech_cutoff = time.monotonic()
             self.video.respond(yes, previous)
             return
@@ -529,6 +550,43 @@ class Session:
             self._forget_notes()
             raise
 
+    def enable_wake(self, phrase=""):
+        if phrase:
+            from .wake_model import validate
+            try:
+                validate(phrase)
+            except ValueError as exc:
+                self.note(str(exc))
+                return False
+        if self.config.wake or self.config.hands_free:
+            # Don't leave continuous listening on after a request for standby.
+            self.mute()
+            self.note("Microphone off. End this session before switching to Hey Glide.")
+            return False
+        changed = phrase and self.config.phrase != phrase
+        if self.voice and (not self.config.standby or changed):
+            self.disable_voice(wait=True)
+        if changed:
+            self.config.phrase = phrase
+        self.config.standby = True
+        self.enable_voice()
+        return bool(self.voice)
+
+    def disarm(self):
+        if self.voice and self.config.standby:
+            self.awake = False
+            self._speech_cutoff = time.monotonic()
+            try:
+                self.voice.send("disarm")
+            except Problem:
+                self.disable_voice(wait=True)
+
+    def mute(self):
+        if self.voice:
+            self.disable_voice(wait=True)
+            self.editor = not self.review
+            self.note("Microphone off.", 1.5)
+
     def enable_voice(self):
         if self.lips:
             self.lips.close()
@@ -546,7 +604,9 @@ class Session:
         if self.voice:
             self.voice.close(wait=wait)
             self.voice = None
-        self.listening = self.speaking = self.decoding = False
+        self.input_muted = self.awake = self.listening = self.speaking = self.decoding = False
+        if self.notice == MUTED:
+            self.notice = ""
         self.level = 0
         self.refresh()
 
@@ -556,8 +616,30 @@ class Session:
         kind = event["event"]
         if kind == "listening":
             self.listening = True
+            self.input_muted = False
+            if self.config.phrase:
+                self.note(f"Say “{self.config.phrase}” to start.")
+            elif self.notice == MUTED:
+                self.note("")
+        elif kind == "input-muted":
+            self.input_muted = True
+            self.speaking = self.listening = self.decoding = self.awake = False
+            self.level = 0
+            self._speech_cutoff = time.monotonic()
+            self.note(MUTED, 6)
+        elif kind == "standby":
+            self.speaking = self.decoding = self.awake = False
+            self.level = 0
+        elif kind == "awake":
+            self.decoding = False
+            self.awake = event["recorded_at"] > self._speech_cutoff
+            self.level = 0
+            if not self.awake:
+                self.disarm()
         elif kind == "start":
             self.speaking = True
+            if self.config.phrase and self.notice == f"Say “{self.config.phrase}” to start.":
+                self.note("")
         elif kind == "end":
             self.speaking, self.decoding = False, True
         elif kind == "level":
@@ -565,6 +647,21 @@ class Session:
         elif kind == "transcript":
             self.decoding = False
             at = event.get("recorded_at", time.monotonic())
+            if self.config.standby:
+                if at <= self._speech_cutoff:
+                    return
+                control = wake_control(event["text"])
+                if control == "mute":
+                    self.mute()
+                    return
+                if control == "standby":
+                    self.interrupt()
+                    self.note(f"Waiting for “{self.config.phrase or 'Hey Glide'}”.", 1.5)
+                    return
+                if control == "lips":
+                    if self.open_lips and not self.review:
+                        self.open_lips()
+                    return
             followup, self._format_followup = self._format_followup, None
             if at > self._speech_cutoff or (self.video and self.video.is_cut_followup(event["text"], at)):
                 self.submit(event["text"], source="speech")

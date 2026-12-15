@@ -1,6 +1,6 @@
 """Exercise the real recorder and mute path, without access to audio hardware.
 
-Run via tests/replay.py --pipewire or tests/pipewire.py --switch.
+Run via tests/replay.py --pipewire or tests/pipewire.py --switch or --wake.
 This uses a private mount, device,
 process, network and runtime namespace with only a virtual mono loopback.
 """
@@ -39,7 +39,41 @@ def audio_mounts(wav, model, venv):
     return argv
 
 
-def isolated(wav, model, venv):
+def wake_mounts(folder):
+    from wake_samples import EXTRA, PROMPTS
+    runtime = ROOT/".paraglide/wake"
+    if not (runtime/"deps").is_dir():
+        raise SystemExit("Run bin/setup-wake first.")
+    argv = ["--ro-bind", str(runtime.resolve()), "/app/.paraglide/wake"]
+    for name in PROMPTS | EXTRA:
+        path = folder/(name+".wav")
+        if not path.is_file() or path.is_symlink():
+            raise SystemExit(f"Generate the missing test cue with tests/wake_samples.py ({path}).")
+        argv += ["--ro-bind", str(path.resolve()), "/cues/"+path.name]
+    return argv
+
+
+def silent_mounts(clip, existing=()):
+    """Bind a chosen recording and the verified offline lip reader, never a camera."""
+    sys.path.insert(0, str(ROOT))
+    from paraglide import lip_model
+    if not clip.is_file() or not lip_model.installed() or not lip_model.verify():
+        raise SystemExit("Supply a local file and run bin/setup-lips first.")
+    argv = ["--ro-bind", str(lip_model.RUNTIME.resolve()), "/app/.paraglide/lips",
+            "--ro-bind", str(clip.resolve()), "/phrase.mp4"]
+    python = lip_model.python()
+    # uv links the venv to a standalone interpreter. Only mount
+    # that interpreter tree, never its parent directory or HOME.
+    if python.is_symlink() and not str(python.resolve()).startswith("/usr/"):
+        link = python.readlink()
+        if not link.is_absolute() or not link.parents[1].name.startswith("cpython-3.12"):
+            raise SystemExit("This test needs a uv-managed CPython 3.12 interpreter or a system Python.")
+        if str(link.parents[1]) not in existing:
+            argv += ["--ro-bind", str(python.resolve().parents[1]), str(link.parents[1])]
+    return argv
+
+
+def isolated(wav, model, venv, *, wake=None, frames=None, human=None, silent_clip=None, editor=False):
     if not shutil.which("bwrap"):
         raise SystemExit("This check needs bubblewrap with user namespaces enabled.")
     with tempfile.TemporaryDirectory(prefix="paraglide-audio-") as folder:
@@ -59,6 +93,38 @@ def isolated(wav, model, venv):
                 "--ro-bind", str(ROOT/"tests"), "/app/tests",
                 "--chdir", "/app"]
         argv += audio_mounts(wav, model, venv)
+        if wake:
+            argv += wake_mounts(wake)
+            if silent_clip:
+                # MediaPipe's allocator needs the CPU count at startup.
+                cpu = "/sys/devices/system/cpu"
+                argv += ["--ro-bind", cpu, cpu]
+                argv += silent_mounts(silent_clip, argv)
+            if human:
+                for path, label in zip(human, ("human-name", "human-commands")):
+                    if not path.is_file() or path.is_symlink():
+                        raise SystemExit(f"Missing local test WAV file at {path}")
+                    argv += ["--ro-bind", str(path.resolve()), f"/cues/{label}.wav"]
+            if frames:
+                frames.mkdir(mode=0o700)
+                argv += ["--bind", str(frames.resolve()), "/frames"]
+            argv += ["--ro-bind", str(ROOT/"bin"), "/app/bin"]
+            if editor:
+                # The namespace has no GPU devices. Keep Xvfb from probing
+                # hardware-only EGL drivers on hybrid graphics systems.
+                vendors = Path("/usr/share/glvnd/egl_vendor.d")
+                mesa = vendors/"50_mesa.json"
+                if mesa.is_file():
+                    argv += ["--tmpfs", str(vendors), "--ro-bind", str(mesa), str(mesa)]
+                local = ROOT/".paraglide/control"
+                if local.is_dir():
+                    argv += ["--ro-bind", str(local.resolve()), "/app/.paraglide/control"]
+                argv += ["--perms", "01777", "--dir", "/tmp/.X11-unix", "--dir", "/var/lib/xkb",
+                         PY, "tests/headless.py", "--wayland", PY, "tests/wake_live.py", "--editor"]
+            else:
+                argv += [PY, "tests/headless.py", PY, "tests/wake_live.py"]
+            subprocess.run(argv, check=True, timeout=230 if silent_clip else 155)
+            return
         argv += [PY, "tests/headless.py", PY, "tests/pipewire.py", "--child"]
         if wav is None:
             argv.append("--switch")
@@ -94,7 +160,7 @@ def loopback(wait):
             or any(Path(p).exists() for p in ("/run/user", "/dev/snd", "/dev/input"))):
         raise SystemExit("Audio checks need a private runtime and no physical devices.")
     config = home/"pipewire/pipewire.conf.d"
-    config.mkdir(parents=True)
+    config.mkdir(parents=True, exist_ok=True)
     (config/"90-test.conf").write_text(LOOPBACK)
 
     def nodes():
@@ -209,10 +275,25 @@ def child(switch=False):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--switch"]:
+    if sys.argv[1:2] == ["--wake"]:
+        from argparse import ArgumentParser
+        from replay import voice_files
+        cli = ArgumentParser(description=__doc__)
+        cli.add_argument("--wake", type=Path, required=True, help="Folder from tests/wake_samples.py")
+        cli.add_argument("frames", type=Path, nargs="?", help="New folder for GTK snapshots")
+        cli.add_argument("--human", type=Path, nargs=2, metavar=("NAME", "COMMANDS"),
+                         help="Optional Smart Mirror and opening WAVs. See CONTRIBUTING.md.")
+        cli.add_argument("--silent-clip", type=Path, help="Also test decoding after a spoken switch to lip reading.")
+        cli.add_argument("--editor", action="store_true", help="Exercise a separate Mousepad save under headless Sway.")
+        args = cli.parse_args()
+        if args.editor and (args.human or args.silent_clip):
+            cli.error("--editor is a separate test. Omit --human and --silent-clip.")
+        isolated(None, *voice_files("base.en"), wake=args.wake, frames=args.frames,
+                 human=args.human, silent_clip=args.silent_clip, editor=args.editor)
+    elif sys.argv[1:] == ["--switch"]:
         from replay import voice_files
         isolated(None, *voice_files("base.en"))
     elif sys.argv[1:] in (["--child"], ["--child", "--switch"]):
         child("--switch" in sys.argv)
     else:
-        sys.exit("Use tests/pipewire.py --switch or tests/replay.py VIDEO --pipewire")
+        sys.exit("Use tests/pipewire.py --switch, --wake CUES [FRAMES], or tests/replay.py VIDEO --pipewire")

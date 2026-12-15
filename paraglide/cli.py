@@ -18,12 +18,14 @@ from .helpers import helper
 def parser():
     p = argparse.ArgumentParser(prog="paraglide", description="Voice, silent lip reading, text and screen annotations for Linux.")
     p.add_argument("--version", action="version", version=f"ParaGlide {__version__}")
-    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "stop", "cancel", "ask", "doctor",
+    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "wake", "mute", "stop", "cancel", "ask", "doctor",
                                                  "control", "video", "referee", "lips", "read-lips"),
-                   default="start", help="Use lips for a silent draft or read-lips FILE to print a reading offline.")
+                   default="start", help="Use wake to listen for “Hey Glide”, mute to close the mic, or lips for a silent draft.")
     p.add_argument("instruction", nargs="*", help="Text for ask, or a local video for read-lips.")
     p.add_argument("--json", action="store_true", help="With read-lips, print up to three alternative readings as JSON.")
     p.add_argument("--listen", action="store_true", help="Start with the microphone on.")
+    p.add_argument("--standby", action="store_true", help="Wait for “Hey Glide” locally before each voice command.")
+    p.add_argument("--phrase", metavar="WORDS", help="With wake or --standby, replace the default triggers, e.g. 'Hello Computer'.")
     p.add_argument("--target", help="Pin an accessible app or window by name.")
     p.add_argument("--web", metavar="HTTPS_URL", help="Work only in a separate, ephemeral WebKit window.")
     p.add_argument("--video", metavar="FILE", help="Preview, trim and export one local video with FFmpeg.")
@@ -54,6 +56,8 @@ def parser():
     p.add_argument("--hands-free", action="store_true", help="Skip review of low-impact, directly spoken commands.")
     p.add_argument("--check-voice", action="store_true",
                    help="With doctor, decode generated silence offline without opening the microphone.")
+    p.add_argument("--check-wake", action="store_true",
+                   help="With doctor, check the keyword and speech models offline without opening a mic.")
     p.add_argument("--check-lips", action="store_true",
                    help="With doctor, check visual speech models offline without opening the camera.")
     return p
@@ -68,6 +72,26 @@ def parse_args(argv):
         if not application:
             p.error("choose an application after -- or omit -- to use the picker")
     args = p.parse_args(argv)
+    if args.check_wake and args.action != "doctor":
+        p.error("--check-wake is for doctor")
+    if args.action == "mute" and len(argv) != 1:
+        p.error("use mute on its own to switch off the microphone")
+    if args.action == "wake":
+        args.standby = True
+    if args.phrase is not None:
+        if not (args.standby or args.check_wake):
+            p.error("--phrase needs wake, --standby or doctor --check-wake")
+        from .wake_model import validate
+        try:
+            validate(args.phrase)
+        except ValueError as exc:
+            p.error(str(exc))
+    if args.standby:
+        if args.action not in ("start", "wake", "control", "video", "referee", "ask"):
+            p.error("use wake on its own or add --standby to a new session")
+        if args.listen or args.wake or args.hands_free:
+            p.error("voice wake uses its own detector and reviews. Omit --listen, --wake and --hands-free")
+        args.listen = True
     match = args.action == "referee"
     movie = args.video or args.action == "video" or match
     if args.check_lips and args.action != "doctor":
@@ -239,10 +263,19 @@ def doctor(config):
         gestures = False
     print(f"{'Hand gestures':<19} {'verified weights' if gestures else 'optional · run bin/setup-gestures'}")
     good &= report_lips(config.check_lips)
-    if config.check_voice:
+    if not config.check_wake:
+        from . import wake_model
+        wake_status = "installed · use --check-wake to verify" if wake_model.installed() else "optional · run bin/setup-wake"
+        print(f"{'Voice wake':<19} {wake_status}")
+    if config.check_voice or config.check_wake:
         decoded, message = check_voice(config)
-        print(f"{'Speech decoder':<19} {config.speech_model} ({config.device}) · {message}")
+        label = "Wake and speech" if config.check_wake else "Speech decoder"
+        print(f"{label:<19} {config.speech_model} ({config.device}) · {message}")
         good &= decoded
+    if config.check_wake:
+        from .speech import input_muted
+        state = {True: "muted in Linux · unmute to use voice wake", False: "unmuted", None: "unknown"}
+        print(f"{'Default input':<19} {state[input_muted()]} · no microphone opened")
     return 0 if good else 1
 
 
@@ -290,6 +323,11 @@ def main(argv=None):
             return 2
         action = args_in[1]
         if picker:
+            if action == "mute":
+                # The recorder would start as soon as the chooser returns.
+                # A mute request must also cancel this pending start.
+                args.listen = False
+                return 0
             if action in ("stop", "cancel", "toggle"):
                 picker.response(Gtk.ResponseType.CANCEL)
                 return 0
@@ -312,12 +350,17 @@ def main(argv=None):
                 session.submit(args_in[2])
             elif action == "listen":
                 active.toggle_voice()
+            elif action == "wake":
+                if not session.enable_wake(args_in[2]):
+                    return 2
+            elif action == "mute":
+                session.mute()
             elif action == "lips":
                 active.open_lips()
             else:
                 session.editor = True
                 active.refresh()
-        elif action not in ("stop", "cancel"):
+        elif action not in ("stop", "cancel", "mute"):
             try:
                 pick_video = args.action in ("video", "referee") and not (args.video or args.camera)
                 if (args.action == "control" and not args.control) or pick_video:
@@ -351,5 +394,12 @@ def main(argv=None):
     for signum in (signal.SIGTERM, signal.SIGINT):
         GLib.unix_signal_add(GLib.PRIORITY_HIGH, signum, stop)
     app.connect("command-line", handle)
-    new_options = "options" if args.action in ("control", "video", "referee") or any(arg.startswith("--") for arg in argv) else ""
-    return app.run(["paraglide", args.action, " ".join(args.instruction), new_options])
+    # A saved wake shortcut must still work after muting a running session.
+    # Forward just the validated name. Other launch settings stay immutable.
+    options = {arg.split("=", 1)[0] for arg in argv if arg.startswith("--")}
+    payload = " ".join(args.instruction)
+    if args.action == "wake" and args.phrase:
+        options.discard("--phrase")
+        payload = args.phrase
+    new_options = "options" if args.action in ("control", "video", "referee") or options else ""
+    return app.run(["paraglide", args.action, payload, new_options])
