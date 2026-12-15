@@ -324,7 +324,7 @@ class Session:
                 self.interrupt()
                 self.note("Stopped.", 1.5)
                 return
-            revising = (agent and self.goal and steps[0].op not in ("stop", "quit")
+            revising = (agent and self.goal and steps[0].op not in ("stop", "quit") and not save_previous(raw)
                         and revision(raw, reviewing=bool(self.review)))
             if natural and self.review and steps[0].op not in ("stop", "quit") and not revising:
                 return  # A transcript is never consent.

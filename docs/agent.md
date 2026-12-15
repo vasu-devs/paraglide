@@ -39,7 +39,9 @@ Once the badge says **Listening**, say each request separately and wait for the 
 
 > Save it as a note.
 
-The first request creates a text file in `~/Documents/ParaGlide`. A brief preview gives you time to interrupt. The second request revises the draft in memory, leaving the first file intact. The last request saves a new copy. You can also start with a single request such as **“Hey Glide, create a note with three ways to stay organized.”**
+Let the first request finish. It creates a text file in `~/Documents/ParaGlide`. The second request revises the draft in memory, leaving the first file intact. The last request saves a new copy. You can also start with a single request such as **“Hey Glide, create a note with three ways to stay organized.”**
+
+During the brief preview, say **“Wait a minute”** or **“Actually, don't save it”** to stop the write. A correction such as **“Actually, use only two items”** replaces the pending draft and starts a new preview. If you see **Saved**, the file already exists. A correction can't remove it. In standby, use the full wake phrase to interrupt or use the stop control.
 
 A conversation accepts speech from anyone nearby until 30 seconds of silence, cancellation, a review decision or **“go to sleep”**. Standby still uses the mic. Click the canopy or run `paraglide mute` to close the recorder. To interrupt while in standby, include the wake phrase or use **Esc** or `paraglide cancel`. A plain **“Hey Glide”** opens one eight-second turn. **“Glide”** alone isn't a trigger.
 

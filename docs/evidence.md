@@ -16,6 +16,16 @@ The [agent checks](../CONTRIBUTING.md#goal-agent) used Qwen3 4B Instruct on this
 
 Earlier development runs exposed two failure modes. A generated checklist changed “on Monday” to “by Monday”. The extractor now selects whole source passages. A misheard opening word also caused a correction to be missed. The app can recognise editing instructions after a hesitation, but a review can still contain an earlier or incorrect draft. Read it before accepting.
 
+#### Speech in agent mode
+
+The [agent replay](../CONTRIBUTING.md#goal-agent) scored the words and listening events before any actions. The tests used the default English wake phrase, a 704 ms pause and `large-v3-turbo` on CUDA. These synthetic samples were available during development. They can't predict accuracy on a personal microphone.
+
+- For 24 Piper VCTK and LibriTTS-R voices, “Hey Glide” alone worked 24 times. The expected response occurred on 300 of 336 short requests. One of 384 negative clips caused an activation on “Hey Clyde”.
+- For 21 Ryan, Cori and L2-ARCTIC voices, the expected response occurred on 209 of 294 short requests. Twenty of 336 negative clips activated the assistant. Fifteen said “Hey Clyde” and five said “Hey Clive”.
+- Four longer scenarios across the 24 voices matched all expected events and words 70 times in 96 attempts. A single request matched 19 times, a revision 13 times, a checklist 21 times and a cancellation 17 times. An extra turn or a single changed word could fail the entire scenario. The scores held on a second run.
+
+One recording gave “don't say that” in place of “don't save it”. The app treated both as a stop. In other recordings “note” became “node” or “know”, and the intended file was missing. Check the **Saved** notice and the actual file.
+
 ### Voice wake
 
 In an isolated Linux session, PipeWire delivered speech through a virtual microphone to the normal `pw-record` process. The worker used the English CPU keyword detector and Whisper `base.en`. The test checked the GTK states, the effect on a separate app and the recording streams in the PipeWire graph.

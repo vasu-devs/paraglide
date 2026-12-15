@@ -69,6 +69,9 @@ class Requests(unittest.TestCase):
         self.assertFalse(revision("Wait, where is the venue?"))
         self.assertFalse(revision("Yes."))
         self.assertTrue(retracts("Actually, don't save it."))
+        for pause in ("Wait a minute.", "Hold on for a second.", "Wait, not yet.", "Actually, I'm not sure."):
+            self.assertTrue(retracts(pause), pause)
+        self.assertFalse(retracts("Wait, make it about tomorrow."))
         self.assertTrue(retracts("No thanks."))
         self.assertFalse(retracts("Please save it as a note."))
         self.assertTrue(read_only("How should I write a memo?"))

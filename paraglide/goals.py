@@ -66,6 +66,10 @@ def save_previous(user):
 
 def retracts(user):
     value = strip_intro(user).casefold().strip(".?! ,")
+    if re.fullmatch(r"(?:(?:no|wait)[,.! ]+)?(?:not yet|i changed my mind|"
+                    r"i(?: am|['’]m) not sure|(?:wait|hold on|hang on|pause)"
+                    r"(?: for)? (?:a|one) (?:sec|second|minute|moment))(?: please)?", value):
+        return True
     return (value in {"no", "no thanks", "skip it", "forget it", "scratch that", "stop working",
                       "leave it", "leave it alone", "cancel the change", "don't do that"}
             or bool(re.search(r"\b(?:do not|don['’]t|never|no need to|stop|without) "

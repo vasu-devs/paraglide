@@ -121,7 +121,7 @@ with ExitStack() as stack:
     assert files() == [first] and first.read_text() == original
     revised = session.goal["draft"]
     assert revised.count("[ ] ") == 3, revised
-    step("Save it as a note.")
+    step("Actually, save it as a note.", source="speech")
     second, = set(files()) - {first}
     assert first.read_text() == original and second.read_text() == revised + "\n"
     print("PASS  Two different private files. An unsaved correction left the original intact.")
@@ -132,17 +132,37 @@ with ExitStack() as stack:
     assert not session.review and "20:45" in session.scene.state.text
     assert not session._offered and len(files()) == 2
     print("PASS  Interrupting the save with a question answered it without creating a file")
+    session.submit("Create a note with three ways to stay organized.")
+    wait(lambda: session._offered or not session.worker)
+    assert session._offered and len(files()) == 2
+    step("Wait a minute.", source="speech")
+    assert not session.worker and not session.goal and not session._offered and len(files()) == 2
+    assert session.notice == "Stopped."
+    print("PASS  A request to wait stopped a pending save without another model turn")
+    session.submit("Create a note with three ways to stay organized.")
+    wait(lambda: session._offered or not session.worker)
+    assert session._offered and len(files()) == 2
+    previous = session._offered
+    session.submit("Actually, use only two items.", source="speech")
+    wait(lambda: session._offered or not session.worker)
+    changed = session._offered
+    assert changed and changed != previous and len(files()) == 2
+    assert len(changed.splitlines()) == 4, changed
+    wait(lambda: not session.worker)
+    third, = set(files()) - {first, second}
+    assert third.read_text() == changed + "\n"
+    print("PASS  A clear correction got a fresh preview. Only the corrected file was created.")
     step("Create a note with three tips for a job interview.", source="lips")
-    assert session.review.startswith("Save this as a new text note?") and len(files()) == 2
+    assert session.review.startswith("Save this as a new text note?") and len(files()) == 3
     session.respond(False)
-    assert not session.worker and len(files()) == 2
+    assert not session.worker and len(files()) == 3
     print("PASS  Submitted silent text required a separate save review")
     session.submit("Create a note with three ways to organize a home office.")
     cancelled = session.worker
     assert cancelled
     session.submit("Cancel the task.", source="speech")
     wait(lambda: cancelled.process.poll() is not None)
-    assert not session.worker and not session.goal and not session.review and len(files()) == 2
+    assert not session.worker and not session.goal and not session.review and len(files()) == 3
     session.stop(force=True)
     assert process.poll() is not None
     print("PASS  Cancellation, no live capture and model host shutdown")
