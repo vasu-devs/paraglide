@@ -35,7 +35,22 @@ A separate offline comparison used the same three clips, silence threshold and b
 | `large-v3-turbo` | 4/4 | 11/11 | 5/5 | 300 ms |
 | `large-v3` | 4/4 | 9/11 | 5/5 | 361 ms |
 
-This small sample favoured `base.en` for short English commands. All four models sometimes misheard instructions in a longer post-production excerpt. A request to change one speaker's audio can't be fulfilled with the global gain control. Check the target, numbers and effects before approving a step.
+In the selected excerpts, `base.en` decoded the short directions fastest. All four models sometimes misheard instructions in a longer post-production excerpt. A request to change one speaker's audio can't be fulfilled with the global gain control. Check the target, numbers and effects before approving a step.
+
+### Synthetic voice comparison
+
+In a [separate test](../tests/voice_samples.py), eSpeak NG read 15 commands with each of three voice and speed settings. All four GPU models processed the same WAV files serially with a 448 ms pause. A match required one correct command and its arguments. No decoded command was executed. This measures those synthetic recordings only. Voice and speaking rate varied together.
+
+| Whisper model | US, 148 wpm | UK variant, 162 wpm | Scotland, 170 wpm | Total |
+| --- | --- | --- | --- | --- |
+| `base.en` | 13/15 | 11/15 | 5/15 | 29/45 |
+| `small.en` | 13/15 | 14/15 | 10/15 | 37/45 |
+| `large-v3-turbo` | 15/15 | 14/15 | 9/15 | 38/45 |
+| `large-v3` | 14/15 | 13/15 | 10/15 | 37/45 |
+
+Even the best overall model missed a spoken cancellation. **Esc** while focused, the stop square and `paraglide cancel` work independently of transcription. Avoid relying on speech alone for interruptions.
+
+The optional [CUDA voice shortcut](commands.md#gpu-speech) uses `large-v3-turbo`. With the installed shortcut, the local speech and vision models ran together on the laptop GPU. A separate synthetic stream exercised the grid, shortcut review, spoken cancellations of a click and a drag, and refusal of a missing target. No input reached the guest.
 
 ### Conversation to an editable diagram
 

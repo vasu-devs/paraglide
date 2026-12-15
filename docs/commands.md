@@ -204,6 +204,8 @@ For dictation with longer pauses, try `./bin/paraglide listen --pause 650`. The 
 
 Say **Cancel the task** or **Please stop** to interrupt, even with a wake phrase configured. A direct negative like **Don't click the button** cancels the pending request. Include the wake phrase for these negative instructions. You can always run `paraglide cancel` from a terminal.
 
+Speech can miss a stop command. For an immediate interruption, use **Esc** while ParaGlide has focus or run `paraglide cancel`. The stop square ends the session and asks before closing private apps or discarding video edits.
+
 You can set `PARAGLIDE_VOICE_ENV` for a custom voice environment, `PARAGLIDE_SPEECH_MODEL` for a cached model and `PARAGLIDE_MODEL` to opt into a default planner. Set launch options on the first invocation.
 
 ### GPU speech
@@ -217,6 +219,16 @@ If the check reports missing cuBLAS or NVRTC libraries, the optional installer u
 ./bin/paraglide doctor --check-voice --device cuda
 ./bin/paraglide listen --device cuda
 ~~~
+
+To use the larger speech model with the **ParaGlide Control** shortcut, install the [local vision model](#local-inference) first, then check speech with the exact model and device before updating the shortcut.
+
+~~~sh
+./bin/setup-voice large-v3-turbo
+./bin/paraglide doctor --local --vision --check-voice --device cuda --speech-model large-v3-turbo
+./bin/install-desktop --vision --cuda-voice
+~~~
+
+Voice stays off until you click the canopy or use **Ctrl+M**. This setting applies only to **ParaGlide Control**. Both models can occupy GPU memory while listening. If the GPU has too little free memory, end the session and run `./bin/install-desktop --vision` to return to CPU speech. The installer updates only an unmodified shortcut from the current checkout.
 
 Only the speech worker loads these libraries. To combine speech with [local inference](#local-inference) in one private app session, start `./bin/paraglide control --local --vision --listen --device cuda` after setting up both models. They can compete for video memory. Keep speech on `--device cpu` or run the planner on `--model-device cpu` if necessary.
 

@@ -117,6 +117,21 @@ The example reel is 640 × 320 at six frames per second. Each half shows one pos
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/referee.py --reference /path/to/720p.mp4
 ~~~
 
+### Synthetic voice comparison
+
+Install eSpeak NG and FFmpeg. Cache each speech model you plan to test with `./bin/setup-voice MODEL`. For a CPU-only check, omit `--device cuda` and start with just `--model base.en`.
+
+~~~sh
+/usr/bin/python3 tests/voice_samples.py --device cuda --model base.en --model small.en --model large-v3-turbo --model large-v3
+~~~
+
+This measures command interpretation at a 448 ms pause, using identical WAVs across models. It never opens a microphone or sends commands to an app. It stops if the number of detected segments prevents one-to-one scoring. The separate combined check below reads the installed GPU shortcut, opens only the test fixture on an isolated display and uses synthesized speech to cancel visual proposals.
+
+~~~sh
+/usr/bin/python3 tests/voice_vision.py --device cuda --model large-v3-turbo \
+  --from-menu "$HOME/.local/share/applications/io.github.vasu_devs.ParaGlide.Control.desktop"
+~~~
+
 ## How the project fits together
 
 - `cli.py` and `ui.py` own the single-instance launcher and GTK windows. The overlay's input region covers its actual controls.

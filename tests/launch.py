@@ -58,7 +58,10 @@ entry = Gio.DesktopAppInfo.new("io.github.vasu_devs.ParaGlide.Control.desktop")
 assert entry and entry.get_name() == "ParaGlide Control"
 control = application_argv(entry)
 assert control == [program, "control", "--local", "--vision"]
-for command in ([program, "control"], [program, "video"], [program, "referee"], control):
+subprocess.run([root/"bin/install-desktop", "--vision", "--cuda-voice"], check=True)
+fast = application_argv(Gio.DesktopAppInfo.new_from_filename(entry.get_filename()))
+assert fast == [*control, "--device", "cuda", "--speech-model", "large-v3-turbo"]
+for command in ([program, "control"], [program, "video"], [program, "referee"], control, fast):
     p = subprocess.Popen(command)
     try:
         for _ in range(60):

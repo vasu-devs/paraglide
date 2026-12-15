@@ -83,12 +83,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", choices=("cuda", "cpu"), default="cpu")
     parser.add_argument("--model", default="base.en")
+    parser.add_argument("--from-menu", type=Path, help="Check an installed Control entry with matching voice settings.")
     args = parser.parse_args()
     snapshot, venv = voice_files(args.model)
     with tempfile.TemporaryDirectory(prefix="paraglide-wav-") as dest:
         prepare(Path(dest))
         subprocess.run([sys.executable, ROOT/"tests/headless.py", sys.executable,
-                        ROOT/"tests/vision.py", "--local-spoken", args.device, snapshot, venv, dest],
+                        ROOT/"tests/vision.py", "--local-spoken", args.device, args.model, snapshot, venv, dest,
+                        str(args.from_menu.resolve()) if args.from_menu else ""],
                        check=True)
 
 

@@ -114,6 +114,8 @@ To work with unlabelled objects, end the current session and run `./bin/paraglid
 
 For a shortcut after model setup, run `./bin/install-desktop --vision`. Search the application menu for **ParaGlide Control**. It opens the same picker with local vision enabled and the microphone off. Click the canopy to speak. The regular **ParaGlide** entry stays unchanged. `./bin/install-desktop --remove` removes both entries and the command link from this checkout.
 
+On a compatible NVIDIA system, [test GPU speech](docs/commands.md#gpu-speech) and cache `large-v3-turbo` first. Then run `./bin/install-desktop --vision --cuda-voice` to use it in **ParaGlide Control**. Running `./bin/install-desktop --vision` again restores the default voice settings. Neither launcher starts recording on its own.
+
 Images are opt-in. Direct actions, voice commands and private control work without the planning model. See [model options](docs/commands.md#local-inference) and [what gets shared](SECURITY.md).
 
 ## Map a discussion

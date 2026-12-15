@@ -25,8 +25,22 @@ with tempfile.TemporaryDirectory(prefix="paraglide install ") as tmp:
         subprocess.run([installer, "--vision"], env=env, check=True)
     assert entry.read_bytes() == original
     assert " control --local --vision\n" in vision.read_text() and "--listen" not in vision.read_text()
+    basic = vision.read_bytes()
+    assert subprocess.run([installer, "--cuda-voice"], env=env, capture_output=True).returncode
+    for _ in range(2):
+        subprocess.run([installer, "--vision", "--cuda-voice"], env=env, check=True)
+    assert entry.read_bytes() == original
+    assert " --device cuda --speech-model large-v3-turbo\n" in vision.read_text()
+    assert "--listen" not in vision.read_text()
     if shutil.which("desktop-file-validate"):
         subprocess.run(["desktop-file-validate", entry, vision], env=env, check=True)
+    subprocess.run([installer, "--vision"], env=env, check=True)
+    assert basic == vision.read_bytes()
+    vision.write_bytes(basic+b"# local edit\n")
+    assert subprocess.run([installer, "--vision", "--cuda-voice"], env=env, capture_output=True).returncode
+    assert vision.read_bytes() == basic+b"# local edit\n"
+    vision.write_bytes(basic)
+    subprocess.run([installer, "--vision", "--cuda-voice"], env=env, check=True)
     subprocess.run([installer, "--remove"], env=env, check=True)
     assert not entry.exists() and not launch.is_symlink() and not vision.exists()
     vision.write_text("another installation")
@@ -37,4 +51,4 @@ with tempfile.TemporaryDirectory(prefix="paraglide install ") as tmp:
     launch.write_text("unrelated file")
     result = subprocess.run([installer], env=env, capture_output=True)
     assert result.returncode and launch.read_text() == "unrelated file" and not entry.exists()
-    print("PASS  User install, paths with spaces, launcher, validation, removal and collision handling")
+    print("PASS  User install, CUDA voice opt-in and rollback, validation, removal and collision handling")

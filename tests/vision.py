@@ -78,7 +78,9 @@ def menu_config(entry, guest_argv):
     from picker import Gio, choose_test_app
 
     command = application_argv(Gio.DesktopAppInfo.new_from_filename(str(entry)))
-    assert command == [str(ROOT/"bin/paraglide"), "control", "--local", "--vision"]
+    normal = [str(ROOT/"bin/paraglide"), "control", "--local", "--vision"]
+    if command not in (normal, [*normal, "--device", "cuda", "--speech-model", "large-v3-turbo"]):
+        raise AssertionError("Supply the Control shortcut installed by this checkout.")
     config = parse_args(command[1:])
     assert not config.listen and not config.hands_free
     assert Path(os.environ["XDG_DATA_HOME"]) == Path.home()
@@ -95,7 +97,7 @@ def menu_config(entry, guest_argv):
     return config
 
 
-def run(options, cases, audio=None, entry=None):
+def run(options, cases, audio=None, entry=None, speech=None):
     assert os.environ.get("GDK_BACKEND") == "broadway"
     assert not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY")
     assert Path.home().name.startswith("paraglide-test-")
@@ -106,6 +108,12 @@ def run(options, cases, audio=None, entry=None):
     guest_argv = [sys.executable, "-I", str(Path(__file__).resolve()), "--guest", str(signal)]
     config = menu_config(entry, guest_argv) if entry else parse_args(
         ["control", "--size", f"{W}x{H}", "--vision", *options, "--", *guest_argv])
+    if speech:
+        device, model, snapshot = speech
+        if entry:
+            assert (config.device, config.speech_model) == (device, model)
+        # HOME is disconnected. Substitute the same model's checked cache path.
+        config.device, config.speech_model = device, snapshot
     win = Overlay(None, config)
     cpu = "--model-device" in options and "cpu" in options
     limit_at = time.monotonic()+(330 if cpu else 125)
@@ -141,8 +149,9 @@ def run(options, cases, audio=None, entry=None):
         if audio:
             from voice_vision import start
             speak = start(s, wait, audio)
+            width, height = config.size
             for case, expected in (
-                    ("grid", {"op": "click", "points": [240, 260]}),
+                    ("grid", {"op": "click", "points": [round(width*.30), height//2]}),
                     ("shortcut", {"op": "key", "keys": ["Control_L", "Shift_L", "s"]})):
                 speak(case)
                 wait(lambda: s.review or s.worker is None)
@@ -224,10 +233,10 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["--guest"]:
         guest(Path(sys.argv[2]))
     elif sys.argv[1:2] == ["--local-spoken"]:
-        device, snapshot, venv, audio = sys.argv[2:]
+        device, model, snapshot, venv, audio, entry = sys.argv[2:]
         os.environ["PARAGLIDE_VOICE_ENV"] = venv
-        run(["--local", "--listen", "--device", device, "--speech-model", snapshot],
-            ["tap", "drag", "absent"], Path(audio))
+        run(["--local"], ["tap", "drag", "absent"], Path(audio), Path(entry) if entry else None,
+            (device, model, snapshot))
     elif sys.argv[1:2] == ["--local"]:
         run(["--local"], sys.argv[2:] or ["tap"])
     elif sys.argv[1:2] == ["--from-menu"]:
