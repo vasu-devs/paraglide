@@ -62,6 +62,8 @@ For a temporary server and the default local model, install Ollama and use these
 
 After `./bin/install-desktop --vision`, pass `--from-menu "$HOME/.local/share/applications/io.github.vasu_devs.ParaGlide.Control.desktop" tap moved duplicate drag locate absent` in place of `--local` and its cases above to test the installed shortcut. The disconnected picker must return the exact test entry before the fixture can launch. It uses the default private screen size and blocks all input.
 
+With Meld installed and a local model available, run `/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/runtime.py --meld-vision`. This compares three proposed clicks with button bounds from the app's accessibility tree and checks an absent target. It rejects every proposal.
+
 To exercise the voice and local vision workers together, install espeak-ng and FFmpeg. With both models cached, run `/usr/bin/python3 tests/voice_vision.py`. It generates speech in a temporary directory and streams it into a single Whisper worker. The test speaks click and drag requests, interrupts both proposals, checks a missing target and mutes. Input delivery stays blocked. Add `--device cuda` for GPU transcription.
 
 To replay the reference, supply a local video you are entitled to use. The tests never fetch the video. The voice environment and cached model must already be available. Install FFmpeg for extraction. The replay commands except `--pipewire` accept `--device cuda` after [GPU setup](docs/commands.md#gpu-speech).

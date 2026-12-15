@@ -181,20 +181,22 @@ def run(options, cases, audio=None, entry=None):
             elif case == "locate":
                 assert not s.review and not action and s.scene.state.marks, s.notice
                 x, y, w, h = s.scene.state.marks[0].box
-                center = (config.size[0]*(x+w/2), config.size[1]*(y+h/2))
-                assert math.dist(center, GREEN) < 32 and w < .35 and h < .48
+                width, height = config.size
+                actual = (width*x, height*y, width*w, height*h)
+                expected = (GREEN[0]-57, GREEN[1]-56, 114, 103)
+                assert max(abs(a-b) for a, b in zip(actual, expected)) <= 1, actual
             else:
                 assert s.review and "vision model" in s.review and action, s.notice
                 assert action["op"] == ("drag" if case == "drag" else "click")
                 coords = action["points"]
                 error = math.dist(coords[-2:], (410, 255) if case == "moved" else YELLOW)
                 print(f"Yellow circle target error {error:.1f} px", flush=True)
-                assert error < 46, coords
+                assert error <= 1, coords
                 if case == "drag":
                     assert len(coords) == 4
                     error = math.dist(coords[:2], BLUE)
                     print(f"Blue square target error {error:.1f} px", flush=True)
-                    assert max(abs(i-j) for i,j in zip(coords[:2], BLUE)) < 42, coords
+                    assert error <= 1, coords
                 if audio:
                     # An actual voice interruption must clear the proposed
                     # gesture and stop its waiting task without any input.

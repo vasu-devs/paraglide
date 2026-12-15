@@ -98,6 +98,62 @@ def region_pixels(region, bounds):
     return Rect(x, y, right-x, bottom-y)
 
 
+def solid_target(pixels, guess):
+    """Tighten a close prediction around one isolated, flat-colour shape.
+
+    Return both the target and the entire area that must stay unchanged.
+    A busy background, label, hole, clipped edge or large shift keeps the
+    original prediction. This never searches the rest of the image.
+    """
+    from PIL import Image, ImageChops
+    original = guess, guess
+    if min(guess.w, guess.h) < 10 or max(guess.w, guess.h) > 320:
+        return original
+    dx, dy = max(5, guess.w//3), max(5, guess.h//3)
+    area = Rect(guess.x-dx, guess.y-dy, guess.w+2*dx, guess.h+2*dy)
+    if area.intersect(Rect(0, 0, *pixels.size)) != area:
+        return original
+    sample = pixels.crop((area.x, area.y, area.x+area.w, area.y+area.h)).convert("RGB")
+    bg = sample.getpixel((0, 0))
+    fg = sample.getpixel((area.w//2, area.h//2))
+    if max(abs(a-b) for a, b in zip(fg, bg)) < 48:
+        return original
+
+    def distance(color):
+        red, green, blue = ImageChops.difference(sample, Image.new("RGB", sample.size, color)).split()
+        return ImageChops.lighter(ImageChops.lighter(red, green), blue)
+
+    # Only allow a thin antialiased boundary between the fill and background.
+    solid = distance(fg).point(lambda d: 255 if d <= 6 else 0)
+    inside = solid.getbbox()
+    edge = distance(bg).point(lambda d: 255 if d > 6 else 0).getbbox()
+    if not inside or not edge or max(abs(i-j) for i, j in zip(inside, edge)) > 2:
+        return original
+    a, b, c, d = edge
+    if min(a, b, area.w-c, area.h-d) < 2:
+        return original
+    box = Rect(area.x+a, area.y+b, c-a, d-b)
+    for old, new, size, span in ((guess.x, box.x, guess.w, box.w), (guess.y, box.y, guess.h, box.h)):
+        if abs(span-size) > size*.3 or abs(new+span//2-old-size//2) > min(16, size*.18):
+            return original
+    mask = solid.crop(inside)
+    if mask.histogram()[255] < box.w*box.h*.45:
+        return original
+    # Require a single unbroken run on every row and column.
+    for view in (mask, mask.transpose(Image.Transpose.TRANSPOSE)):
+        raw = view.tobytes()
+        previous = 0, view.width
+        for offset in range(0, len(raw), view.width):
+            row = raw[offset:offset+view.width]
+            start, end = row.find(b"\xff"), row.rfind(b"\xff")+1
+            if start < 0 or b"\x00" in row[start:end] or start >= previous[1] or end <= previous[0]:
+                return original
+            previous = start, end
+    if not solid.getpixel(((a+c)//2, (b+d)//2)):
+        return original
+    return box, area
+
+
 def apply_visual(task, snap, pixels, cmd, boxes, description):
     if not task.opts.get("control"):
         raise Problem("Image input requires a private desktop.")
@@ -125,15 +181,25 @@ def handle_text(task, snap, cmd):
     apply_visual(task, snap, pixels, gesture, [b], f"Recognised text · {short(cmd.text)}\n")
 
 
-def image_gesture(cmd, bounds):
+def image_gesture(cmd, bounds, pixels=None, regions=()):
     """Translate model coordinates relative to a verified client area."""
     coords = [int(v) for v in cmd.text.split(",")]
     points, boxes = [], []
-    for u, v in zip(coords[::2], coords[1::2]):
+    if regions and len(coords) != 2*len(regions):
+        raise Problem("The visual target count changed. Try the instruction again.")
+    for i, (u, v) in enumerate(zip(coords[::2], coords[1::2])):
         x = round(u*(bounds.w-1)/1000)
         y = round(v*(bounds.h-1)/1000)
+        if regions:
+            guess = region_pixels(regions[i], bounds)
+            box, guard = solid_target(pixels, guess)
+            if guard != guess:
+                x, y = box.x+box.w//2, box.y+box.h//2
+            boxes.append(guard)
         points += [bounds.x+x, bounds.y+y]
         boxes.append(Rect(x-15, y-15, 31, 31).intersect(Rect(0, 0, bounds.w, bounds.h)))
+    if len(points) == 4 and points[:2] == points[2:]:
+        raise Problem("I couldn't separate the start and end of the drag.")
     return Command("gesture", "click" if cmd.op == "tap_at" else "drag", "px",
                    ",".join(map(str, points))), boxes
 
@@ -141,6 +207,5 @@ def image_gesture(cmd, bounds):
 def handle_model(task, snap, cmd):
     if not (task.opts.get("vision") and task.opts.get("control") and task.planner.pixels):
         raise Problem("Image actions require vision on a private desktop.")
-    gesture, boxes = image_gesture(cmd, snap.bounds)
-    boxes.extend(region_pixels(r, snap.bounds) for r in task.planner.regions)
+    gesture, boxes = image_gesture(cmd, snap.bounds, task.planner.pixels, task.planner.regions)
     apply_visual(task, snap, task.planner.pixels, gesture, boxes, "Suggested by the local vision model\n")

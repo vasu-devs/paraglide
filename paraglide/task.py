@@ -237,10 +237,11 @@ class Task:
                 self.send("say", text=cmd.text)
                 return
             if cmd.op == "region":
-                from .recognition import check_pixels, region_pixels
+                from .recognition import check_pixels, region_pixels, solid_target
                 r = snap.bounds
-                client = region_pixels(Rect(*(int(v) for v in cmd.text.split(","))), r)
-                check_pixels(self, snap, self.planner.pixels, [client])
+                guess = region_pixels(Rect(*(int(v) for v in cmd.text.split(","))), r)
+                client, guard = solid_target(self.planner.pixels, guess)
+                check_pixels(self, snap, self.planner.pixels, [guard])
                 box = Rect(r.x+client.x, r.y+client.y, client.w, client.h)
                 self.send("marks", marks=[{"kind": "box", "box": box.relative(self.screen)}],
                           text="", visual=True)

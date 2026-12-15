@@ -270,6 +270,8 @@ The app never installs global shortcuts. `cancel` stops the current task while v
 
 For optional vision, install Pillow and either `grim` with Hyprland or `python-xlib` with X11. Keep the complete active window on the selected monitor. Missing dependencies, detected private fields, incomplete control trees or mismatched window identities block capture. The window rectangle may still include an overlapping window. Web mode and vision cannot be combined.
 
+For a single solid shape against a plain background, ParaGlide can refine the model's proposed box using the visible edges. The adjustment is limited to 16 pixels or 18% of the box size on each axis, whichever is smaller. The surrounding sample must still match after approval. Check the proposed point yourself, especially on detailed screens.
+
 ## Troubleshooting
 
 - **No controls** · Check `./bin/paraglide doctor`, enable accessibility in the target app and reopen it if necessary. For a GTK 4 app, try starting just that process with [`GTK_A11Y=atspi`](https://docs.gtk.org/gtk4/running.html#gtk_a11y). The private desktop sets this for its own apps. Some canvas, game and terminal surfaces expose no usable controls.

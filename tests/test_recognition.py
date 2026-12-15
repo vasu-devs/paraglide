@@ -6,7 +6,7 @@ from unittest.mock import patch
 from paraglide.controls import Rect, Snapshot, Target
 from paraglide.intent import Command, Problem, parse
 from paraglide.planner import Planner, allowed_actions, checked_box, parse_step, visual_targets, window_pixels
-from paraglide.recognition import image_gesture, match_words
+from paraglide.recognition import check_pixels, image_gesture, match_words, solid_target
 
 
 ROW = "5\t1\t2\t3\t4\t{}\t{}\t26\t45\t14\t{}\t{}\n"
@@ -74,6 +74,59 @@ class Recognition(unittest.TestCase):
                 fake.step("Where is the toolbar?", self.snap, [], [], self.snap.bounds)
             self.assertEqual(fake.step("Click the submit icon", self.snap, [], [],
                                        self.snap.bounds).op, "tap_at")
+
+    def test_flat_target_adjustment_is_local_and_checks_the_margin(self):
+        from PIL import Image, ImageDraw
+        from types import SimpleNamespace
+        client = Rect(17, 20, 200, 200)
+        pixels = Image.new("RGB", (200, 200), "#202532")
+        draw = ImageDraw.Draw(pixels)
+        draw.rounded_rectangle((40, 60, 89, 99), radius=9, fill="#dceaff")
+        guess = Rect(46, 57, 50, 40)
+        actual, guard = solid_target(pixels, guess)
+        self.assertEqual(actual, Rect(40, 60, 50, 40))
+        self.assertEqual(guard.intersect(guess), guess)
+        self.assertEqual(guard.intersect(actual), actual)
+        target = Command("tap_at", text="355,385")
+        step, boxes = image_gesture(target, client, pixels, (Rect(230,285,250,200),))
+        self.assertEqual(step.arg, "82,100")
+        self.assertIn(guard, boxes)
+        task = SimpleNamespace(screen=Rect(0, 0, 500, 500), observe=lambda: self.snap)
+        changed = pixels.copy()
+        changed.putpixel((guard.x, guard.y), (0, 0, 0))
+        with patch("paraglide.recognition.window_pixels", return_value=changed), self.assertRaises(Problem):
+            check_pixels(task, self.snap, pixels, boxes)
+        with self.assertRaises(Problem):
+            image_gesture(Command("drag_between", text="355,385,315,405"), client, pixels,
+                          (Rect(230,285,250,200), Rect(190,305,250,200)))
+
+    def test_do_not_snap_a_busy_partial_or_distant_target(self):
+        from PIL import Image, ImageDraw
+        guess = Rect(46, 57, 50, 40)
+        for case in ("blank", "label", "outline", "other", "low contrast", "shift", "two", "texture"):
+            with self.subTest(case=case):
+                pixels = Image.new("RGB", (200, 200), "white")
+                draw = ImageDraw.Draw(pixels)
+                if case == "shift":
+                    draw.rectangle((34, 60, 83, 99), fill="black")
+                elif case == "two":
+                    draw.rectangle((40, 60, 55, 99), fill="black")
+                    draw.rectangle((60, 60, 89, 99), fill="black")
+                elif case == "low contrast":
+                    draw.rectangle((40, 60, 89, 99), fill="#dedede")
+                elif case != "blank":
+                    draw.rectangle((40, 60, 89, 99), fill="black")
+                    if case == "label":
+                        draw.text((43, 63), "Hi", fill="white")
+                    elif case == "outline":
+                        draw.rectangle((42, 62, 87, 97), fill="white")
+                    elif case == "other":
+                        draw.rectangle((98, 60, 124, 99), fill="#348bbe")
+                    else:
+                        draw.line((30, 45, 111, 109), fill="#888888", width=2)
+                self.assertEqual(solid_target(pixels, guess), (guess, guess))
+        for box in (Rect(0, 0, 40, 50), Rect(120,130,9,14), Rect(10,10,1500,800)):
+            self.assertEqual(solid_target(pixels, box), (box, box))
 
     def test_corner_geometry_needs_one_unambiguous_box(self):
         self.assertEqual(checked_box([{"bbox_2d": [30, 40, 90, 210]}]), Rect(30, 40, 60, 170))

@@ -31,8 +31,35 @@ def wait(check, session, timeout=12):
         time.sleep(.01)
 
 
-def check_readback(app, synthetic=False, label="meld"):
-    win = Overlay(None, parse_args(["control", "--size", "1024x640", "--", *app]))
+def compare_icons(s, d):
+    """Compare proposals on an unmodified Meld window with independent AT-SPI bounds."""
+    s.submit("Show controls")
+    wait(lambda: not s.worker, s)
+    buttons = {s.numbers[m.text][1].casefold(): m.box for m in s.scene.state.marks}
+    s.submit("Clear")
+    for label in ("file", "folder", "version control"):
+        assert label in buttons, list(buttons)
+        left, top, width, height = buttons[label]
+        s.submit(f"Click the {label} icon")
+        wait(lambda: s.review or not s.worker, s, 95)
+        assert "vision model" in s.review and d.preview, (s.notice, s.review)
+        action = d.preview[2]
+        assert action["op"] == "click"
+        x, y = action["points"]
+        assert left <= x/d.width < left+width and top <= y/d.height < top+height, (label, buttons[label], x, y)
+        s.respond(False)
+        wait(lambda: not s.worker and not s.review, s)
+        assert not d.preview
+        print("PASS  Model proposal in Meld's", label, "button at", (x, y), flush=True)
+    s.submit("Click the purple hexagon")
+    wait(lambda: s.review or not s.worker, s, 95)
+    assert not s.review and not d.preview and "one clear match" in s.notice, (s.notice, s.review)
+    print("PASS  No proposal for a missing object in Meld", flush=True)
+
+
+def check_readback(app, synthetic=False, label="meld", vision=False):
+    options = ["--vision", "--local"] if vision else ["--size", "1024x640"]
+    win = Overlay(None, parse_args(["control", *options, "--", *app]))
     s = win.session
     d = s.desk
     # Treat any attempt at input as a test failure, even within the private server.
@@ -40,8 +67,11 @@ def check_readback(app, synthetic=False, label="meld"):
     def reject(*args, **kwargs):
         blocked.append(True)
         raise AssertionError("This smoke test must not send input.")
-    d.xtest.fake_input = reject
+    d.events = d.xtest.fake_input = reject
     try:
+        if vision:
+            proc = s.model_host.process
+            print("Model host", proc.pid, time.strftime("%FT%T"), s.model_host.port, flush=True)
         wait(lambda: d.had_client and d.surface and d.properties("_NET_ACTIVE_WINDOW")[0], s)
         d.check_server()
         assert d.env["DBUS_SESSION_BUS_ADDRESS"] != os.environ["DBUS_SESSION_BUS_ADDRESS"]
@@ -81,6 +111,8 @@ def check_readback(app, synthetic=False, label="meld"):
             s.submit("List windows")
             wait(lambda: s.worker is None, s)
             assert label in s.scene.state.text.casefold(), (s.notice, s.scene.state.text)
+            if vision:
+                compare_icons(s, d)
             if app[0] == "gnome-text-editor":
                 s.submit("Show controls")
                 wait(lambda: s.worker is None, s)
@@ -97,7 +129,13 @@ def check_readback(app, synthetic=False, label="meld"):
         s.stop(force=True)
         assert not blocked and all(p.poll() is not None for p in d.processes)
         assert not Path(d.folder.name).exists()
+        if vision:
+            assert proc.poll() is not None
 
+
+if sys.argv[1:] == ["--meld-vision"]:
+    check_readback(["meld"], vision=True)
+    sys.exit(0)
 
 log = Path.home()/"events.jsonl"
 check_readback([sys.executable, str(root/"tests/controlled_app.py"), str(log)], True)
