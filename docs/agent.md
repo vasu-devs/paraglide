@@ -47,6 +47,8 @@ A conversation accepts speech from anyone nearby until 30 seconds of silence, ca
 
 ## Work across apps
 
+For a first try with just one app, close any sensitive documents and start with GNOME Text Editor closed. After the wake badge appears, say **“Hey Glide, open Text Editor and write a one-sentence welcome message for the design team.”** Review the launch and the proposed sentence separately. **Allow once** applies only the action shown. The text stays in an unsaved draft. If the editor is already open, the request can propose replacing the contents of an existing document.
+
 Open Mousepad and GNOME Text Editor. Put these lines into a document called **Launch notes** in Mousepad. Open an empty document called **Reminder** in Text Editor.
 
 ~~~text

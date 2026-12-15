@@ -125,7 +125,7 @@ class Agent:
                 self.aim(current)
                 self.task.desktop.perform(cmd, current)
                 self.progress("Checking")
-                after = self.workspace.read(allow_dirty=target)
+                after = self.workspace.read(allow_dirty=target, edit=(current, cmd.text))
                 result = after[fresh.index(destination)]
                 check = next_snapshot(result, current.path)
                 if (check.name, check.role, check.value) != (current.name, current.role, cmd.text):

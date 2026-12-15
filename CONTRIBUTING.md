@@ -46,12 +46,13 @@ Add `--silent-clip /path/to/phrase.mp4` to exercise the installed lip reader on 
 
 ## Goal agent
 
-Install Ollama and the [agent model](docs/agent.md) for the optional live tests. Both checks use a fresh home and a private display. The first uses two separate GTK processes and changes one of the fields while a proposal is pending. The second uses a disconnected WebKit page with form submission blocked. Generated prose can vary across backends. Inspect the actual result before changing an assertion.
+Install Ollama and the [agent model](docs/agent.md) for the optional live tests. Each check uses a fresh home and a private display. The first uses two separate GTK processes and changes one of the fields while a proposal is pending. The second uses a disconnected WebKit page with form submission blocked. The third needs Sway and GNOME Text Editor. It checks an untitled draft, a revision and a switch to a different tab with identical contents. Generated prose can vary across backends. Inspect the actual result before changing an assertion.
 
 ~~~sh
 ./bin/setup-model --agent
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/agent_live.py
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/agent_web.py
+/usr/bin/python3 tests/headless.py --wayland /usr/bin/python3 tests/agent_draft.py
 ~~~
 
 For the combined test, use the [Piper environment](#voice-wake) below, bubblewrap, the private PipeWire prerequisites, Mousepad, GNOME Text Editor, Sway and grim. The accelerated run uses the installed CUDA speech libraries and cached `large-v3-turbo`. It binds NVIDIA compute devices into the test namespace. No physical audio, camera, desktop socket, internet connection or user documents are available there. All input is synthetic. The test activates the real GTK approval button programmatically.

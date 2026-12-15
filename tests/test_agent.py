@@ -253,6 +253,44 @@ class Scoping(unittest.TestCase):
         self.assertEqual(workspace.read(allow_dirty=EDITOR), [snapshot])
         self.assertEqual(workspace.targets, [snapshot.target])
 
+    def test_untitled_draft_can_only_rename_on_the_same_approved_field(self):
+        desktop = Mock()
+        workspace = Workspace(SimpleNamespace(desktop=desktop, opts={}, target=None))
+        blank = replace(EDITOR, title="New Document (Draft) - Text Editor")
+        body = Control(1, "/document", "", "text", ("fill", "append"))
+        text = "Welcome to the design team! Let's get started."
+        renamed = replace(blank, title="Welcome to the design (Draft) - Text Editor")
+        changed = replace(body, value=text)
+        workspace.targets = [blank]
+        desktop.observe.return_value = Snapshot(renamed, [changed])
+        with self.assertRaises(Problem):
+            workspace.read()
+        with self.assertRaises(Problem):
+            workspace.read(allow_dirty=blank)
+        for invalid in (
+                Snapshot(replace(renamed, pid=55), [changed]),
+                Snapshot(replace(renamed, path="/other"), [changed]),
+                Snapshot(replace(renamed, app="other"), [changed]),
+                Snapshot(replace(renamed, title="Something else (Draft) - Text Editor"), [changed]),
+                Snapshot(replace(renamed, title="Welcome to the design.txt (~/) - Text Editor"), [changed]),
+                Snapshot(renamed, [replace(changed, path="/another-tab")]),
+                Snapshot(renamed, [replace(changed, value=text+" More.")]),
+                Snapshot(renamed, [changed, field("Another")]),
+                Snapshot(renamed, [changed], truncated=True),
+                Snapshot(renamed, [changed], protected=True)):
+            desktop.observe.return_value = invalid
+            with self.subTest(target=invalid.target), self.assertRaises(Problem):
+                workspace.read(allow_dirty=blank, edit=(body, text))
+            self.assertEqual(workspace.targets, [blank])
+        desktop.observe.return_value = Snapshot(renamed, [changed])
+        workspace.read(allow_dirty=blank, edit=(body, text))
+        self.assertEqual(workspace.targets, [renamed])
+        revision = "We're glad you're here!"
+        final = replace(renamed, title="We re glad you re here (Draft) - Text Editor")
+        desktop.observe.return_value = Snapshot(final, [replace(changed, value=revision)])
+        workspace.read(allow_dirty=renamed, edit=(changed, revision))
+        self.assertEqual(workspace.targets, [final])
+
     def test_no_reuse_of_ambiguous_or_sensitive_controls(self):
         controls = [field("Recipient"), field("Subject", idx=2), field("Subject", idx=3),
                     field("Password", "unreadable", 4), field("Shell", idx=5), field("URL", idx=6),

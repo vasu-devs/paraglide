@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import time
 from collections import defaultdict
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from .controls import PRIVATE, Target, norm
@@ -74,6 +74,33 @@ def mentioned(windows, text):
 
 def fingerprint(views):
     return tuple((s.target, s.truncated, s.protected, tuple(c.fingerprint for c in s.controls)) for s in views)
+
+
+def draft_heading(title, body):
+    """GNOME Text Editor titles an unsaved draft with its first few words."""
+    suffix = " (Draft) - Text Editor"
+    if not title.endswith(suffix):
+        return False
+    heading = title.removesuffix(suffix)
+    if not body:
+        return heading == "New Document"
+    words = " ".join(re.findall(r"[^\W_]+", body))
+    return heading == words or (len(heading) >= 20 and words.startswith(heading + " "))
+
+
+def renamed_draft(target, snapshot, edit):
+    """Allow a content-derived title only on readback of the exact approved edit."""
+    if target.app != "gnome-text-editor" or not edit or snapshot.truncated or snapshot.protected:
+        return False
+    field, text = edit
+    if (field.role != "text" or field.name or "fill" not in field.ops
+            or not draft_heading(target.title, field.value)
+            or not draft_heading(snapshot.target.title, text)):
+        return False
+    # A different tab can have the same text and window. Its editable object
+    # must still have the original accessibility path, role and operations.
+    fields = [c.fingerprint for c in snapshot.controls if "fill" in c.ops]
+    return fields == [replace(field, value=text).fingerprint]
 
 
 class Workspace:
@@ -163,14 +190,16 @@ class Workspace:
     def identities(self):
         return [asdict(t) for t in self.targets]
 
-    def read(self, allow_dirty=None):
+    def read(self, allow_dirty=None, *, edit=None):
         views = []
         for i, target in enumerate(self.targets):
             snap = self.desktop.observe(target)
             if snap.target != target:
-                if (target != allow_dirty or
-                        (target.pid, target.path, target.app, target.title.strip("* •")) !=
-                        (snap.target.pid, snap.target.path, snap.target.app, snap.target.title.strip("* •"))):
+                if (target != allow_dirty or (target.pid, target.path, target.app) !=
+                        (snap.target.pid, snap.target.path, snap.target.app)):
+                    raise Problem("The selected document changed. Please check the window.")
+                if (target.title.strip("* •") != snap.target.title.strip("* •")
+                        and not renamed_draft(target, snap, edit)):
                     raise Problem("The selected document changed. Please check the window.")
                 self.targets[i] = snap.target
             views.append(snap)
