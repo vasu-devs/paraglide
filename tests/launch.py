@@ -53,13 +53,14 @@ finally:
 from paraglide.chooser import application_argv
 from picker import Gio
 
+control_id = "io.github.vasu_devs.ParaGlide.Control.desktop"
 subprocess.run([root/"bin/install-desktop", "--vision"], check=True)
-entry = Gio.DesktopAppInfo.new("io.github.vasu_devs.ParaGlide.Control.desktop")
+entry = Gio.DesktopAppInfo.new(control_id)
 assert entry and entry.get_name() == "ParaGlide Control"
 control = application_argv(entry)
 assert control == [program, "control", "--local", "--vision"]
 subprocess.run([root/"bin/install-desktop", "--vision", "--cuda-voice"], check=True)
-fast = application_argv(Gio.DesktopAppInfo.new_from_filename(entry.get_filename()))
+fast = application_argv(Gio.DesktopAppInfo.new(control_id))
 assert fast == [*control, "--device", "cuda", "--speech-model", "large-v3-turbo"]
 for command in ([program, "control"], [program, "video"], [program, "referee"], control, fast):
     p = subprocess.Popen(command)
