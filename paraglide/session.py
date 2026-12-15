@@ -127,7 +127,7 @@ class Session:
         self.target = config.target
         self.numbers = {}
         self.screen = [0, 0, 1024, 768]
-        self.worker = self.voice = None
+        self.worker = self.voice = self.lips = None
         self.web = None
         self.desk = None
         self.video = None
@@ -162,6 +162,8 @@ class Session:
         self.map_worker = None
 
     def caption(self):
+        if self.lips:
+            return "Silent"
         if self.review:
             return "Review"
         if self.status:
@@ -191,6 +193,8 @@ class Session:
         self.refresh()
 
     def cancel(self, closing=False):
+        if self.lips:
+            self.lips.close()
         self._forget_notes(wait=closing)
         self.pending.clear()
         self._format_followup = None
@@ -265,12 +269,20 @@ class Session:
         self.cancel()
 
     def submit(self, text, source="text", expected_field=""):
+        if self.lips:
+            if source == "speech":
+                return
+            self.lips.close()
         try:
-            steps = spoken(text, self.config.wake) if source == "speech" else sequence(text)
+            # A submitted lip draft can contain an unpunctuated sequence
+            # of directions. Only the microphone needs a wake phrase.
+            natural = source in {"speech", "lips"}
+            wake = self.config.wake if source == "speech" else ""
+            steps = spoken(text, wake) if natural else sequence(text)
             if not steps:
                 return
-            if source == "speech" and self.review and steps[0].op not in ("stop", "quit"):
-                return  # a microphone transcript is never consent
+            if natural and self.review and steps[0].op not in ("stop", "quit"):
+                return  # A transcript is never consent.
             if len(steps) > 1 and any(step.op == "map_start" for step in steps):
                 raise Problem("Start a live diagram as a separate instruction.")
             if self.scene.state.mapping and steps[0].op not in {"stop", "quit"}:
@@ -298,14 +310,14 @@ class Session:
                 self.note("Stopped.", 1.5)
                 return
             if self.video:
-                if source == "text":
+                if source != "speech":
                     self._speech_cutoff = time.monotonic()
-                raw = voice_text(text, self.config.wake) if source == "speech" else text
+                raw = voice_text(text, wake) if natural else text
                 self.video.submit(raw, source)
                 return
             self.cancel()
             self.note("")
-            if source == "text":
+            if source != "speech":
                 self._speech_cutoff = time.monotonic()
             self.editor = False
             self.turn, self.source = text, source
@@ -518,6 +530,8 @@ class Session:
             raise
 
     def enable_voice(self):
+        if self.lips:
+            self.lips.close()
         if not self.voice:
             try:
                 self.voice = Worker(voice_argv(self.config), self.voice_event, voice=True)

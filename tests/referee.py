@@ -243,6 +243,17 @@ with patch.object(hand_stream, "camera_input", side_effect=AssertionError("No ca
     create("--camera", "/dev/video982", "--hands-free")
     try:
         assert v.frame is None
+        win.open_lips()
+        assert win.silent.active and not win.silent.job and not v.job
+        assert "capture" not in win.zones
+        click("lip_close")
+        s.submit("Start scoring", "lips")
+        assert s.review and "/dev/video982" in s.review and not v.job
+        win.open_lips()
+        assert not win.silent.active and s.review
+        click("deny")
+        assert not device.called and not v.playing
+        print("PASS  Silent input never authorises the referee camera or bypasses its pending review", flush=True)
         enter("If left wins, take a photo")
         assert not device.called and not v.job and not v.photo and not s.review
         s.submit("Start scoring", "speech")

@@ -4,6 +4,20 @@ The target is the interaction in [the Skydive presentation](https://www.youtube.
 
 ## Proven on a real run
 
+### Silent input
+
+Three of nine distinct, silently mouthed English phrases matched on the first reading. The [measurements](silent-input.md#measured-errors) also report 100 deliberately similar isolated words and 142 intervals of ordinary speech with the audio removed. These sets test different things and have separate scores.
+
+With only a loopback network and no host audio or video devices, one selected nine-word silent sample matched on the first reading. The test supplied aligned mouth pixels, combined those words with the typed prefix “Set the subject to” and inserted the result into the command bar. After separate submission and approval, the second GTK app's Subject field contained exactly the nine words. This checks the handoff from a real reading to a real field. The command prefix was supplied by the test.
+
+A standalone reading of a full-frame clip produced the same three suggestions with no audio, with a 440 Hz tone and with unrelated speech plus a command in the subtitles and title. A black video carrying audio and text commands returned no reading.
+
+In an isolated Linux session, the GTK panel opened a local clip, decoded its frames, offered alternate readings and inserted the selected text into an existing instruction. A second GTK process received the field change only after submission and approval. The test then read the field back. A separate run supplied camera frames from a file, stopped early, cancelled a second turn and checked process cleanup. No physical camera was connected to the test environment.
+
+With a private PipeWire loopback as the sole audio input, opening **Read lips** removed the active recording stream and stopped the Whisper process. Voice stayed off after the panel closed. Explicit unmute started a new stream. A separate WebKit form received no key after a silent direction was declined. A declined silent cut left the local video's timeline intact. These last two tests supplied the commands directly to check review handling.
+
+### Voice and drawing
+
 On a CachyOS laptop, three excerpts were played in real time through Silero voice activity detection, offline `base.en` Whisper transcription, the command parser and a live GTK session. The service used one CPU decoder with two threads, int8 computation, beam size 3 and a 288 ms silence threshold. The isolated display used GTK Broadway, with no host input devices or microphone.
 
 | Excerpt | Expected and observed | Evidence from the run |
@@ -112,6 +126,7 @@ See [the reproduction commands](../CONTRIBUTING.md) and [the current Linux check
 
 | Part of the demonstration | Current boundary |
 | --- | --- |
+| Silent input | Personal accuracy, physical camera compatibility and arbitrary silent instructions are unverified. The small silent sample starts with aligned mouth crops. The full-frame tests use ordinary speech and can't establish accuracy for silent mouthing. |
 | Always-on computer understanding and fast interruption | No continuous desktop video stream or proprietary model. Live microphone quality, room noise, accents, user-specific shortcuts and full end-to-end latency need separate checks. |
 | [Autonomous game play](https://www.youtube.com/watch?v=suIHOhNhgao&t=500s) | Spoken directions were tested against controls and a WebKit keyboard receiver. Autonomous game strategy and compatibility with a particular game are unverified. |
 | [Email](https://www.youtube.com/watch?v=suIHOhNhgao&t=530s) | Local forms exercised drafting, formatting and review. No Gmail account, external send, automatic contact selection or delivery was used. Real sites may reject the edits. |

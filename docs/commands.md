@@ -2,7 +2,17 @@
 
 Start `./bin/paraglide` and click the instruction field. If the bar is folded, click the status below the blue canopy. The canopy toggles the microphone and the square ends the session.
 
-<img src="images/ask.png" width="760" alt="The ParaGlide command field, microphone, submit arrow and stop button">
+<img src="images/ask.png" width="560" alt="The ParaGlide command field, microphone, lips, submit arrow and stop button">
+
+## Silent input
+
+With [the optional reader](silent-input.md) installed, click the lips or press **Ctrl+L** in the editor. `paraglide lips` also works with an open session. To preselect a device at launch, use `paraglide lips --camera /dev/video2`. The camera stays off until **Start camera**. **Esc** closes the panel. The microphone stays off.
+
+You can mix typing and lip reading. Type **Set the subject to** followed by a space, then mouth the subject. Choose **Insert draft** to add the words at the cursor or replace the selection. Check the full instruction before pressing Enter and review the proposed field change separately.
+
+A draft such as **left down up** uses the same direction grammar as speech. You can approve or decline each action in turn. A microphone wake phrase doesn't apply to an explicitly submitted silent draft. To return to voice input, close the panel and use the microphone button.
+
+`paraglide read-lips "short clip.mp4"` prints the top English guess without opening a window. Append `--json` to include alternatives. A rejected clip exits with status 1 and a message on stderr. Keep the result as untrusted text.
 
 ## Working with applications
 

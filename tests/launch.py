@@ -37,6 +37,8 @@ try:
     paths = list(folder.glob("ParaGlide-*.svg"))
     assert len(paths) == 1 and "<svg" in paths[0].read_text()
     assert paths[0].stat().st_mode & 0o777 == 0o600
+    secondary("lips")
+    assert p.poll() is None and running()
     secondary("cancel")
     assert p.poll() is None
     secondary("toggle")
@@ -50,11 +52,19 @@ finally:
         p.terminate()
         p.wait(4)
 
-from paraglide.chooser import application_argv
+from paraglide.chooser import GLib, application_argv
 from picker import Gio
 
 control_id = "io.github.vasu_devs.ParaGlide.Control.desktop"
 subprocess.run([root/"bin/install-desktop", "--vision"], check=True)
+main_id = "io.github.vasu_devs.ParaGlide.desktop"
+main = Gio.DesktopAppInfo.new(main_id)
+assert main and "Lips" in Gio.DesktopAppInfo.list_actions(main)
+assert Gio.DesktopAppInfo.get_action_name(main, "Lips") == "Read lips"
+launcher = GLib.KeyFile()
+launcher.load_from_file(str(Path.home()/"applications"/main_id), GLib.KeyFileFlags.NONE)
+_, silent = GLib.shell_parse_argv(launcher.get_string("Desktop Action Lips", "Exec"))
+assert silent == [program, "lips"]
 entry = Gio.DesktopAppInfo.new(control_id)
 assert entry and entry.get_name() == "ParaGlide Control"
 control = application_argv(entry)
@@ -62,7 +72,7 @@ assert control == [program, "control", "--local", "--vision"]
 subprocess.run([root/"bin/install-desktop", "--vision", "--cuda-voice"], check=True)
 fast = application_argv(Gio.DesktopAppInfo.new(control_id))
 assert fast == [*control, "--device", "cuda", "--speech-model", "large-v3-turbo"]
-for command in ([program, "control"], [program, "video"], [program, "referee"], control, fast):
+for command in (silent, [program, "control"], [program, "video"], [program, "referee"], control, fast):
     p = subprocess.Popen(command)
     try:
         for _ in range(60):
@@ -74,6 +84,10 @@ for command in ([program, "control"], [program, "video"], [program, "referee"], 
         time.sleep(.4)
         assert p.poll() is None
         secondary("cancel")
+        if command == silent:
+            assert running() and p.poll() is None
+            secondary("stop")
+            print("PASS  Installed Read lips action launched, cancelled its turn and closed on request")
         assert p.wait(5) == 0 and not running()
     finally:
         if p.poll() is None:

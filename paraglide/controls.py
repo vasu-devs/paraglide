@@ -213,7 +213,7 @@ def validate_action(cmd: Command, control: Control) -> Command:
 
 
 def needs_review(cmd: Command, control: Control, source: str, hands_free: bool = False) -> bool:
-    if source == "model" or (source == "speech" and not hands_free):
+    if source in {"model", "lips"} or (source == "speech" and not hands_free):
         return True
     if cmd.op == "key" and control.role == "page key" and control.name in {"left", "up", "right", "down"}:
         return False

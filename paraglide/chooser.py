@@ -59,7 +59,7 @@ def create(action):
         widget.set_show_other(True)
         widget.set_show_recommended(False)
     else:
-        title = "Score a recording" if action == "referee" else "Edit a local video"
+        title = {"referee": "Score a recording", "lips": "Read lips from a local clip"}.get(action, "Edit a local video")
         dialog = Gtk.FileChooserDialog(title="ParaGlide · "+title,
                                        action=Gtk.FileChooserAction.OPEN)
         dialog.add_buttons("_Cancel", Gtk.ResponseType.CANCEL, "_Open", Gtk.ResponseType.OK)

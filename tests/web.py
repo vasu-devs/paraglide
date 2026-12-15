@@ -68,6 +68,14 @@ try:
     expected = "alex@example.test | A & B | Hi, ✈. See you in Paris."
     assert s.scene.state.text == expected, s.scene.state.text
     print("PASS  In-browser field edits, read-back, cancel, approved local button and DOM receipt", flush=True)
+    s.submit("Left", source="lips")
+    wait_for(lambda: s.review or not s.worker)
+    assert s.review, "Hands-free mode cannot approve a silent direction"
+    s.respond(False)
+    wait_for(lambda: not s.worker)
+    run("Read Status")
+    assert s.scene.state.text == expected
+    print("PASS  Declined silent direction never reached the WebKit keyboard receiver", flush=True)
     s.submit("Left, down, left, up, right.", source="speech")
     wait_for(lambda: not s.worker or s.review)
     assert not s.notice and not s.review, (s.notice, s.review)

@@ -1,0 +1,130 @@
+#!/usr/bin/python3 -I
+"""Install offline English lip reading. The optional Auto-AVSR weights are for non-commercial research."""
+import argparse
+import os
+from pathlib import Path
+import pickletools
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from paraglide.lip_model import (BASE, CHECKPOINT, DEPS, FILES, LANDMARKS, LANGUAGE, MODEL, ONNX, RUNTIME,
+                                SUFFIX, SUFFIX_OFFSET, WORDS, matches, python, verify)
+
+
+def fetch(url, path, spec, offset=0):
+    print("Downloading", path.name, flush=True)
+    args = ["curl", "-q", "--proto", "=https", "--proto-redir", "=https",
+            "--fail", "--silent", "--show-error", "--location", "--connect-timeout", "12",
+            "--max-time", "480", "--max-filesize", str(spec[0])]
+    with path.open("xb") as out:
+        if offset:
+            # A sparse prefix preserves the original ZIP offsets.
+            args += ["--range", f"{offset}-{offset+spec[0]-1}"]
+            out.seek(offset)
+        subprocess.run([*args, url], stdout=out, check=True)
+    if not matches(path, spec, offset):
+        raise ValueError(f"Checksum mismatch for {path.name}.")
+
+
+def pack(archive, names, output):
+    with output.open("xb") as f:
+        for name in names:
+            array = archive.getinfo(name)
+            if array.compress_type != zipfile.ZIP_STORED or array.file_size > 16_000_000:
+                raise ValueError("Unexpected decoder layout.")
+            with archive.open(array) as data:
+                shutil.copyfileobj(data, f)
+    if not matches(output, FILES[output.name]):
+        raise ValueError(f"Unexpected tensor sizes or checksum for {output.name}.")
+
+
+def weights(work, dest):
+    fetch(LANDMARKS, dest/"landmarks.task", FILES["landmarks.task"])
+    fetch(f"{BASE}/tokens.json", dest/"tokens.json", FILES["tokens.json"])
+    fetch(f"{BASE}/lipread_ctc.int8.onnx", work/"encoder.onnx", ONNX)
+    fetch(CHECKPOINT, work/"attention.zip", SUFFIX, SUFFIX_OFFSET)
+    # Fixed tensor IDs in this exact archive. Never unpickle a checkpoint
+    # or extract filenames supplied by it. Verify the packed stream too.
+    with zipfile.ZipFile(work/"attention.zip") as archive:
+        names = (f"model_avg_15_60-75/data/{index}" for index in range(604, 765))
+        pack(archive, names, dest/"decoder.f32")
+    (work/"attention.zip").unlink()
+    fetch(LANGUAGE, work/"language.zip", WORDS)
+    with zipfile.ZipFile(work/"language.zip") as archive:
+        # Read only numeric string literals from disassembly of the pinned
+        # file. No pickle instructions execute and no Python object is loaded.
+        header = archive.getinfo("archive/data.pkl")
+        if header.file_size != 52714:
+            raise ValueError("Unexpected language checkpoint.")
+        ids = [arg for op, arg, _ in pickletools.genops(archive.read(header))
+               if op.name == "BINUNICODE" and arg.isascii() and arg.isdecimal()]
+        if len(ids) != 265 or len(set(ids)) != 265:
+            raise ValueError("Unexpected language tensors.")
+        pack(archive, ("archive/data/"+i for i in ids), dest/"language.f32")
+    (work/"language.zip").unlink()
+
+
+def install(dest):
+    if os.path.lexists(dest):
+        if not verify(dest) or not python(dest).is_file():
+            raise ValueError(f"Leaving the existing, unverified location untouched at {dest}.")
+        print("Verified cached visual speech models", dest)
+        return
+    if not all(shutil.which(cmd) for cmd in ("uv", "curl", "ffmpeg", "ffprobe")):
+        raise ValueError("Install uv, curl and FFmpeg including ffprobe. See README.md.")
+    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    dest.mkdir(mode=0o700)
+    try:
+        with tempfile.TemporaryDirectory(dir=dest, prefix=".setup-") as tmp:
+            env = {**os.environ, "TMPDIR": tmp, "MPLCONFIGDIR": tmp, "UV_CACHE_DIR": tmp+"/cache",
+                   "UV_CONCURRENT_DOWNLOADS": "2", "UV_CONCURRENT_INSTALLS": "1", "OPENBLAS_NUM_THREADS": "1",
+                   "ORT_DISABLE_TELEMETRY": "1"}
+            work = Path(tmp)
+            weights(work, dest)
+            uv = ["uv", "--no-config", "--no-cache"]
+            subprocess.run([*uv, "venv", "--python", "3.12", str(dest/".venv")], check=True, env=env)
+            subprocess.run([*uv, "pip", "install", "--python", str(python(dest)), "--only-binary", ":all:",
+                            *DEPS], check=True, env=env)
+            subprocess.run([str(python(dest)), "-I", ROOT/"paraglide/lip_model.py",
+                            work/"encoder.onnx", dest/"visual.onnx"], check=True, env=env)
+            if not verify(dest):
+                raise ValueError("The local models do not match the pinned checksums.")
+            subprocess.run([str(python(dest)), "-I", "-c",
+                            "import sys; sys.modules['sounddevice'] = None; import cv2, mediapipe as mp, "
+                            "onnxruntime as ort, numpy; ort.disable_telemetry_events(); "
+                            "print(mp.tasks.vision.FaceLandmarker.__name__, ort.__version__)"],
+                           check=True, env={**env, "HOME": tmp})
+    except BaseException:
+        shutil.rmtree(dest)  # Only the new directory created by this invocation.
+        raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, epilog=f"Model terms and attribution at {MODEL}")
+    parser.add_argument("--directory", type=Path, help="Use a new folder and link this checkout to it.")
+    args = parser.parse_args()
+    if os.geteuid() == 0:
+        parser.error("Run as a regular user.")
+    if RUNTIME.parent.is_symlink():
+        parser.error("Won't write to a linked runtime directory.")
+    dest = args.directory.expanduser().absolute() if args.directory else RUNTIME
+    if os.path.lexists(RUNTIME) and RUNTIME.resolve() != dest.resolve():
+        parser.error(f"A different location is already configured at {RUNTIME}.")
+    print("Optional Auto-AVSR weights for non-commercial research only.", MODEL, flush=True)
+    install(dest)
+    if not os.path.lexists(RUNTIME):
+        RUNTIME.parent.mkdir(mode=0o700, exist_ok=True)
+        RUNTIME.symlink_to(dest, target_is_directory=True)
+    print("Lip reading installed. No camera or microphone was opened.")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (ValueError, OSError, subprocess.CalledProcessError, zipfile.BadZipFile, KeyError) as exc:
+        sys.exit(f"Lip reading setup stopped: {exc}")

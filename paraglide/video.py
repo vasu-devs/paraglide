@@ -171,7 +171,7 @@ class VideoViewer(Workspace):
             if e.cut is not None:
                 message += "\nBoth sides of the marker are included. To trim, cancel and choose a side first."
             self.review(message, ("export", dest))
-        elif op in {"cut", "trim", "before", "after", "reset"} and source == "speech":
+        elif op in {"cut", "trim", "before", "after", "reset"} and source in {"speech", "lips"}:
             if op == "cut":
                 if not t.edit.start < value < t.edit.end:
                     raise Problem("Choose a cut inside the selected clip.")
@@ -288,7 +288,7 @@ class VideoViewer(Workspace):
         self.preview()
 
     def pointer(self, _canvas, event):
-        if self.session.closed or self.session.review or self.progress is not None:
+        if self.session.closed or self.session.review or self.session.lips or self.progress is not None:
             return True
         if event.button != 1 or event.type != Gdk.EventType.BUTTON_PRESS:
             return True

@@ -3,7 +3,7 @@
 The reference is [the Skydive demonstration](https://www.youtube.com/watch?v=suIHOhNhgao&t=455s).
 Keep the active app as the canvas. A compact canopy, a short status and a separate
 reply sit at the top centre. The only extra controls in the resting state are
-ways to start speaking or typing. A panel, sidebar or persistent chat history
+ways to start speaking, lip reading or typing. A sidebar or persistent chat history
 would cover the work the user is trying to see.
 
 ```
@@ -27,3 +27,9 @@ The hit region covers only the controls. The rest of the display, including
 instruction marks and callouts, belongs to the underlying app. Use native
 keyboard entry on demand. Do not synthesize physical pointer movement.
 On an uncomposited display, keep a small opaque fallback window.
+
+The outlined mouth beside the mic opens a temporary silent input panel.
+Keep the preview, recording indicator and editable alternatives in the existing
+surface. The camera and mic states must be legible without relying on colour.
+Only show the mirrored preview during an approved camera turn. Returning to the
+bar inserts text at the current selection and leaves submission to the user.

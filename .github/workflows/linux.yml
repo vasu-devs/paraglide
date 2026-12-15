@@ -20,7 +20,7 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends \
-            python3-gi python3-gi-cairo python3-cairo python3-pil \
+            python3-gi python3-gi-cairo python3-cairo python3-pil python3-numpy \
             gir1.2-gtk-3.0 gir1.2-atspi-2.0 gir1.2-gtklayershell-0.1 \
             at-spi2-core libgtk-3-bin libglib2.0-bin dbus-x11 \
             gir1.2-webkit2-4.1 fonts-dejavu-core sway swaybg grim desktop-file-utils \
@@ -47,6 +47,8 @@ jobs:
         run: /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/video.py
       - name: Score a local recording and verify the camera stays closed
         run: /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/referee.py
+      - name: Review a silent draft and check the separate app approval
+        run: /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/lips.py
       - name: Check the real overlay and launcher
         run: |
           /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/ui.py "$RUNNER_TEMP/frames"

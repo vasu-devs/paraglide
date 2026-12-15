@@ -79,6 +79,17 @@ def check_readback(app, synthetic=False, label="meld", vision=False):
         assert not os.getenv("DISPLAY") and not os.getenv("WAYLAND_DISPLAY")
         if synthetic:
             wait(lambda: '"mapped"' in log.read_text() if log.is_file() else False, s)
+            win.open_lips()
+            assert win.silent.active and not win.viewer.enter() and not win.viewer.manual
+            assert not d.buttons and not d.keys and not win.silent.job
+            win.widgets["lip_close"].emit("clicked")
+            s.submit("left", source="lips")
+            wait(lambda: s.review or not s.worker, s)
+            assert s.review and not d.keys
+            s.respond(False)
+            wait(lambda: not s.worker, s)
+            assert not blocked and not d.preview and not d.keys
+            print("PASS  Silent input blocked manual control and a declined key stayed out of the private app", flush=True)
             s.submit('Find text "Drawing board"')
             wait(lambda: s.worker is None, s)
             assert s.scene.state.marks, s.notice

@@ -12,6 +12,7 @@ gi.require_version("Gtk", "3.0")
 from gi.repository import Gdk, GLib, Gtk
 
 from . import paint as p
+from . import lip_ui
 from .session import Session
 
 CSS = b"""
@@ -168,7 +169,7 @@ class Overlay:
         elif "broadway" not in backend:
             self.compact = True
         css = Gtk.CssProvider()
-        css.load_from_data(CSS)
+        css.load_from_data(CSS + lip_ui.CSS)
         Gtk.StyleContext.add_provider_for_screen(screen, css, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 5)
         self.fixed = Gtk.Fixed()
         self.window.add(self.fixed)
@@ -185,6 +186,7 @@ class Overlay:
             self.viewer = Viewer(self)
         self.fixed.put(self.canvas, 0, 0)
         self.widgets = {}
+        self.lip_draft = False
         self.entry = Gtk.Entry()
         hint = "Seek, trim or adjust the video" if config.video else "What should I do?"
         self.entry.set_placeholder_text("Name a player or correct a round" if scoring else hint)
@@ -192,17 +194,20 @@ class Overlay:
         self.entry.set_has_frame(False)
         self.entry.get_accessible().set_name("Instruction")
         self.entry.connect("activate", self.on_entry)
-        self.entry.connect("changed", lambda *_: self.canvas.queue_draw())
+        self.entry.connect("changed", self.changed)
         self.widgets["entry"] = self.entry
         self.fixed.put(self.entry, 0, 0)
+        self.silent = lip_ui.LipPanel(self)
         for key, label, func in (
             ("canopy", "Toggle microphone", self.toggle_voice),
             ("compose", "Type a task", self.toggle_editor),
             ("stop", "End session", self.session.stop),
             ("mic", "Toggle microphone", self.toggle_voice),
+            ("lips", "Read lips (Ctrl+L)", self.open_lips),
             ("submit", "Run instruction", self.on_entry),
             ("deny", "Cancel action", lambda: self.session.respond(False)),
             ("allow", "Allow once", lambda: self.session.respond(True)),
+            *self.silent.buttons,
             *getattr(self.viewer, "buttons", ()),
         ):
             button = Gtk.Button()
@@ -276,6 +281,11 @@ class Overlay:
         return True
 
     def on_key(self, _widget, event):
+        if self.session.lips:
+            if event.keyval == Gdk.KEY_Escape:
+                self.silent.close()
+                return True
+            return False
         if self.viewer and self.viewer.key(event, True):
             return True
         if event.keyval == Gdk.KEY_Escape:
@@ -288,13 +298,25 @@ class Overlay:
             if event.keyval == Gdk.KEY_m:
                 self.toggle_voice()
                 return True
+            if event.keyval == Gdk.KEY_l and not self.session.review:
+                self.open_lips()
+                return True
         return False
+
+    def changed(self, *_):
+        if not self.entry.get_text():
+            self.lip_draft = False
+        self.canvas.queue_draw()
+
+    def open_lips(self):
+        self.silent.open()
 
     def on_entry(self, *_):
         text = self.entry.get_text()
-        if text.strip():
+        if text.strip() and not self.session.lips:
+            source = "lips" if self.lip_draft else "text"
             self.entry.set_text("")
-            self.session.submit(text)
+            self.session.submit(text, source=source)
 
     def toggle_voice(self):
         if self.session.voice:
@@ -314,6 +336,8 @@ class Overlay:
         s = self.session
         if s.closed:
             return False
+        if s.lips:
+            s.lips.tick()
         if self.viewer:
             return self.viewer.tick()
         second = int(time.time())
@@ -344,7 +368,7 @@ class Overlay:
         if s.closed or not hasattr(self, "canvas"):
             return
         self.canvas.queue_draw()
-        key = (self.w, self.h, s.editor, s.review, s.caption(), self.compact, s.keyboard)
+        key = (self.w, self.h, s.editor, s.review, s.caption(), self.compact, s.keyboard, s.lips)
         if key == self._layout and not force:
             return
         self._layout = key
@@ -358,7 +382,9 @@ class Overlay:
         left = x - self.bar//2
         if self.viewer:
             self.zones = self.viewer.layout(x)
-        if s.review:
+        if s.lips:
+            self.zones = {"stop": self.zones["stop"], **s.lips.layout()}
+        elif s.review:
             self.measure_review()
             bottom = self.review_y + self.review_height - 54
             self.zones["deny"] = (x-123 if not self.review_blocked else x-54, bottom, 108, 38)
@@ -368,7 +394,13 @@ class Overlay:
             self.zones["mic"] = (left+9, 131, 40, 40)
             self.zones["entry"] = (left+56, 130, self.bar-116, 42)
             self.zones["submit"] = (left+self.bar-49, 131, 40, 40)
+        if "entry" in self.zones:
+            bx, by, bw, bh = self.zones["entry"]
+            self.zones["lips"] = (bx-6, by+1, 40, 40)
+            self.zones["entry"] = (bx+42, by, bw-42, bh)
         region = cairo.Region()
+        if s.lips:
+            region.union(cairo.RectangleInt(*s.lips.bounds))
         for key, widget in self.widgets.items():
             if key in self.zones:
                 bx, by, bw, bh = self.zones[key]
@@ -396,8 +428,10 @@ class Overlay:
         cr.set_line_cap(cairo.LINE_CAP_ROUND)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
         if self.viewer:
-            return self.viewer.draw(cr)
-        if not s.review and not s.notice:
+            self.viewer.draw(cr)
+            self.draw_input(cr)
+            return True
+        if not s.review and not s.notice and not s.lips:
             header = (self.bar/2, 179) if s.editor else (58, 104)
             p.paint_scene(cr, s.scene.state, w, h, top, header=header)
             if s.aim:
@@ -409,6 +443,9 @@ class Overlay:
         p.box(cr, x+36, 82.5, 8, 8, 1.8)
         p.color(cr, p.PAPER)
         cr.fill()
+        if s.lips:
+            self.draw_input(cr)
+            return True
         if s.review:
             self.draw_review(cr)
         elif s.editor:
@@ -420,9 +457,17 @@ class Overlay:
             p.line(cr, bx, 158, bx, 144, col, 2)
             p.line(cr, bx, 144, bx-6, 150, col, 2)
             p.line(cr, bx, 144, bx+6, 150, col, 2)
+            self.draw_input(cr)
         if s.notice and not s.review:
             p.bubble(cr, s.notice, x, top, min(w-24, 540), p.PAPER, p.INK, .92)
         return True
+
+    def draw_input(self, cr):
+        if self.session.lips:
+            self.silent.draw(cr)
+        elif "lips" in self.zones:
+            x, y, w, h = self.zones["lips"]
+            lip_ui.mouth(cr, x+w/2, y+h/2)
 
     def draw_review(self, cr):
         x, w, h = self.w//2, self.review_width, self.review_height

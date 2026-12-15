@@ -1,6 +1,7 @@
 """Exercise the real recorder and mute path, without access to audio hardware.
 
-Run via tests/replay.py --pipewire. This uses a private mount, device,
+Run via tests/replay.py --pipewire or tests/pipewire.py --switch.
+This uses a private mount, device,
 process, network and runtime namespace with only a virtual mono loopback.
 """
 from contextlib import ExitStack, contextmanager
@@ -19,7 +20,9 @@ PY = "/usr/bin/python3"
 
 
 def audio_mounts(wav, model, venv):
-    argv = ["--ro-bind", str(wav), "/input.wav", "--ro-bind", str(venv), "/voice"]
+    argv = ["--ro-bind", str(venv), "/voice"]
+    if wav is not None:
+        argv += ["--ro-bind", str(wav), "/input.wav"]
     interpreter = venv/"bin/python"
     # uv often creates the virtualenv from an interpreter under the home directory.
     if interpreter.is_symlink() and not interpreter.resolve().is_relative_to("/usr"):
@@ -57,6 +60,8 @@ def isolated(wav, model, venv):
                 "--chdir", "/app"]
         argv += audio_mounts(wav, model, venv)
         argv += [PY, "tests/headless.py", PY, "tests/pipewire.py", "--child"]
+        if wav is None:
+            argv.append("--switch")
         subprocess.run(argv, check=True, timeout=70)
 
 
@@ -116,7 +121,7 @@ def loopback(wait):
     assert pipewire.poll() is not None and manager.poll() is not None
 
 
-def child():
+def child(switch=False):
     home = Path.home()
     if not (ROOT == Path("/app") and home.name.startswith("paraglide-test-") and
             os.getenv("GDK_BACKEND") == "broadway" and str(home) == os.getenv("XDG_RUNTIME_DIR") and
@@ -164,6 +169,25 @@ def child():
             session.enable_voice()
             wait(lambda: errors or (session.listening and levels), 20)
             assert not errors and recording(), errors
+            if switch:
+                assert not list(Path("/dev").glob("video*"))
+                worker = session.voice.process
+                window.open_lips()
+                wait(lambda: not recording())
+                assert worker.poll() is not None and not session.listening and not session.voice
+                assert window.silent.active and not window.silent.job
+                window.silent.close()
+                assert not session.voice and not recording()
+                print("PASS  Read lips closed the live recorder and speech worker. Closing it kept voice off.")
+                levels.clear()
+                session.enable_voice()
+                wait(lambda: errors or (session.listening and levels), 20)
+                assert not errors and recording(), errors
+                assert not window.silent.active and session.voice.process is not worker
+                session.disable_voice(wait=True)
+                wait(lambda: not recording())
+                print("PASS  Explicit unmute restored live voice and mute released it again.")
+                return
             with service(["pw-play", "--target=paraglide.sink", "/input.wav"], os.environ) as player:
                 # The clip starts with commentary. Count observed commands,
                 # not transcripts, and let the final utterance finish decoding.
@@ -184,5 +208,11 @@ def child():
             session.stop(force=True)
 
 
-if __name__ == "__main__" and sys.argv[1:] == ["--child"]:
-    child()
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--switch"]:
+        from replay import voice_files
+        isolated(None, *voice_files("base.en"))
+    elif sys.argv[1:] in (["--child"], ["--child", "--switch"]):
+        child("--switch" in sys.argv)
+    else:
+        sys.exit("Use tests/pipewire.py --switch or tests/replay.py VIDEO --pipewire")

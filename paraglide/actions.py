@@ -140,7 +140,7 @@ def operate(task, cmd, source, *, window=None, verify=None, description=""):
     simple = (action["op"] == "key" and len(action["keys"]) == 1 and
               action["keys"][0] in {"Left", "Up", "Right", "Down"})
     lightweight = simple or action["op"] in {"move", "wheel"}
-    if source == "model" or not lightweight or (source == "speech" and not task.opts.get("hands_free")):
+    if source in {"model", "lips"} or not lightweight or (source == "speech" and not task.opts.get("hands_free")):
         task.approve(description + prompt(action, initial["window"]))
     if verify:
         verify()

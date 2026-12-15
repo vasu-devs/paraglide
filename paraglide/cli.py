@@ -16,16 +16,18 @@ from .helpers import helper
 
 
 def parser():
-    p = argparse.ArgumentParser(prog="paraglide", description="Voice, text and screen annotations for Linux.")
+    p = argparse.ArgumentParser(prog="paraglide", description="Voice, silent lip reading, text and screen annotations for Linux.")
     p.add_argument("--version", action="version", version=f"ParaGlide {__version__}")
-    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "stop", "cancel", "ask", "doctor", "control", "video", "referee"),
-                   default="start", help="Start or control the current session.")
-    p.add_argument("instruction", nargs="*", help="Text for ask. Quote as a single argument.")
+    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "stop", "cancel", "ask", "doctor",
+                                                 "control", "video", "referee", "lips", "read-lips"),
+                   default="start", help="Use lips for a silent draft or read-lips FILE to print a reading offline.")
+    p.add_argument("instruction", nargs="*", help="Text for ask, or a local video for read-lips.")
+    p.add_argument("--json", action="store_true", help="With read-lips, print up to three alternative readings as JSON.")
     p.add_argument("--listen", action="store_true", help="Start with the microphone on.")
     p.add_argument("--target", help="Pin an accessible app or window by name.")
     p.add_argument("--web", metavar="HTTPS_URL", help="Work only in a separate, ephemeral WebKit window.")
     p.add_argument("--video", metavar="FILE", help="Preview, trim and export one local video with FFmpeg.")
-    p.add_argument("--camera", metavar="/dev/videoN", help="With referee, request a mirrored V4L2 camera after review.")
+    p.add_argument("--camera", metavar="/dev/videoN", help="Preselect a camera for lips or referee. Requires on-screen approval.")
     p.add_argument("--court", metavar="X,Y,W,H", help="With referee --video, crop the play area in pixels.")
     p.add_argument("--monitor", type=int, help="Monitor index, starting at zero.")
     p.add_argument("--compact", action="store_true", help="Use a standalone window instead of a transparent overlay.")
@@ -52,6 +54,8 @@ def parser():
     p.add_argument("--hands-free", action="store_true", help="Skip review of low-impact, directly spoken commands.")
     p.add_argument("--check-voice", action="store_true",
                    help="With doctor, decode generated silence offline without opening the microphone.")
+    p.add_argument("--check-lips", action="store_true",
+                   help="With doctor, check visual speech models offline without opening the camera.")
     return p
 
 
@@ -66,9 +70,18 @@ def parse_args(argv):
     args = p.parse_args(argv)
     match = args.action == "referee"
     movie = args.video or args.action == "video" or match
+    if args.check_lips and args.action != "doctor":
+        p.error("--check-lips is for doctor")
+    if args.json and args.action != "read-lips":
+        p.error("--json is for read-lips")
+    if args.action in ("lips", "read-lips") and (args.listen or args.video):
+        p.error("use silent input without --listen or --video")
+    if args.action == "read-lips":
+        if len(args.instruction) != 1 or args.web or args.target or args.local or args.vision:
+            p.error("use read-lips FILE [--json] with one local video")
     if args.camera is not None:
-        if not match or not re.fullmatch(r"/dev/video[0-9]{1,3}", args.camera) or args.video:
-            p.error("choose a single /dev/videoN with referee, without --video")
+        if not (match or args.action == "lips") or not re.fullmatch(r"/dev/video[0-9]{1,3}", args.camera) or args.video:
+            p.error("choose a single /dev/videoN with referee or lips, without --video")
     if args.court is not None:
         if not match or args.camera or not re.fullmatch(r"[0-9]{1,5}(?:,[0-9]{1,5}){3}", args.court):
             p.error("use --court X,Y,W,H with a recorded referee source")
@@ -95,8 +108,8 @@ def parse_args(argv):
         p.error("private desktop size must be between 640x480 and 2560x1440")
     if args.action == "ask" and not args.instruction:
         p.error("ask requires an instruction")
-    if args.action != "ask" and args.instruction:
-        p.error("put the instruction after ask")
+    if args.action not in ("ask", "read-lips") and args.instruction:
+        p.error("put an instruction after ask or a video file after read-lips")
     if args.model_device and not args.local:
         p.error("--model-device applies to --local only")
     if args.local:
@@ -149,6 +162,18 @@ def check_voice(config):
     return False, "The decoder did not complete the speech check."
 
 
+def report_lips(check_models):
+    from . import lip_model
+    if check_models:
+        from .lip_stream import check
+        available, message = check()
+    else:
+        available = True
+        message = "installed · use --check-lips to verify" if lip_model.installed() else "optional · run bin/setup-lips"
+    print(f"{'Lip reading':<19} {message}")
+    return available
+
+
 def doctor(config):
     print(f"ParaGlide {__version__} · {sys.executable}")
     good = True
@@ -158,6 +183,9 @@ def doctor(config):
         print(f"{name:<19} {'available' if have else 'missing'}")
     if not good:
         print("Use /usr/bin/python3 and the system GTK packages. See README.md.")
+        if config.check_lips:
+            # A standalone read-lips installation doesn't need GTK.
+            report_lips(True)
         return 1
     import gi
     for name, version in (("Gtk","3.0"), ("Atspi","2.0"), ("PangoCairo","1.0"),
@@ -210,6 +238,7 @@ def doctor(config):
     except OSError:
         gestures = False
     print(f"{'Hand gestures':<19} {'verified weights' if gestures else 'optional · run bin/setup-gestures'}")
+    good &= report_lips(config.check_lips)
     if config.check_voice:
         decoded, message = check_voice(config)
         print(f"{'Speech decoder':<19} {config.speech_model} ({config.device}) · {message}")
@@ -222,6 +251,19 @@ def main(argv=None):
     args = parse_args(argv)
     if args.action == "doctor":
         return doctor(args)
+    if args.action == "read-lips":
+        from .intent import Problem
+        from .lip_stream import transcribe
+        from .media import Work
+        try:
+            readings = transcribe(Work(None, None), path=args.instruction[0])
+        except Problem as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        except KeyboardInterrupt:
+            return 130
+        print(json.dumps({"readings": readings}) if args.json else readings[0])
+        return 0
     try:
         import gi
         gi.require_version("Gtk", "3.0")
@@ -270,6 +312,8 @@ def main(argv=None):
                 session.submit(args_in[2])
             elif action == "listen":
                 active.toggle_voice()
+            elif action == "lips":
+                active.open_lips()
             else:
                 session.editor = True
                 active.refresh()
@@ -290,6 +334,8 @@ def main(argv=None):
                 return 1
             if args.listen:
                 active.session.enable_voice()
+            if action == "lips":
+                active.open_lips()
             if action == "ask":
                 active.session.submit(args_in[2])
         return 0

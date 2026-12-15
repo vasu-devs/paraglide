@@ -33,7 +33,7 @@ class Workspace:
         zones = {"canopy": (13, 9, 58, 56), "stop": (host.w-63, 16, 42, 42)}
         host.bar = min(488, host.w-156)
         left = x-host.bar//2
-        if s.editor and not s.review:
+        if s.editor and not s.review and not s.lips:
             zones["entry"] = (left+20, 16, host.bar-76, 42)
             zones["submit"] = (left+host.bar-46, 18, 38, 38)
         else:
@@ -62,7 +62,7 @@ class Workspace:
         p.canopy(cr, 42, 37, 51+4*s.level, s.level)
         if s.voice:
             p.dot(cr, 66, 19, 4, p.ICE)
-        if s.editor and not s.review:
+        if s.editor and not s.review and not s.lips:
             p.surface(cr, x-host.bar/2, 12, host.bar, 50, 25, "#274048", shadow=False)
             bx = x+host.bar/2-27
             p.dot(cr, bx, 37, 17, p.ICE)
@@ -111,7 +111,7 @@ class Viewer(Workspace):
 
     def enter(self):
         s = self.session
-        if s.review or s.closed:
+        if s.review or s.closed or s.lips:
             return False
         if s.worker or s.pending or s._timer:
             s.interrupt()
@@ -129,7 +129,7 @@ class Viewer(Workspace):
 
     def pointer(self, _widget, event):
         d, s = self.desk, self.session
-        if s.closed or s.review:
+        if s.closed or s.review or s.lips:
             return True
         try:
             pos = self.position(event.x, event.y)

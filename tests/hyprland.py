@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--nvidia", type=Path, help="Optional NVIDIA rendering device such as /dev/nvidia0")
     parser.add_argument("--frames", type=Path, help="New folder for synthetic test screenshots")
     parser.add_argument("--reference", type=Path, help="Also test the spoken directions on the second display")
+    parser.add_argument("--silent-clip", type=Path, help="Exercise the installed lip reader on a local test clip")
     args = parser.parse_args()
     if os.geteuid() == 0 or sys.flags.optimize:
         parser.error("Run tests as an ordinary user with assertions enabled.")
@@ -71,6 +72,21 @@ def main():
                "--ro-bind", str(host), "/host", "--dir", "/app", "--chdir", "/app"]
         for name in ("bin", "assets", "paraglide", "tests"):
             cmd += ["--ro-bind", str(ROOT/name), "/app/"+name]
+        if args.silent_clip:
+            sys.path.insert(0, str(ROOT))
+            from paraglide import lip_model
+            if not args.silent_clip.is_file() or not lip_model.installed() or not lip_model.verify():
+                parser.error("Supply a local file and run bin/setup-lips first.")
+            cmd += ["--dir", "/app/.paraglide", "--ro-bind", str(lip_model.RUNTIME.resolve()),
+                    "/app/.paraglide/lips", "--ro-bind", str(args.silent_clip.resolve()), "/phrase.mp4"]
+            python = lip_model.python()
+            # uv links the venv to a standalone interpreter. Only mount
+            # that interpreter tree, never its parent directory or HOME.
+            if python.is_symlink() and not str(python.resolve()).startswith("/usr/"):
+                link = python.readlink()
+                if not link.is_absolute() or not link.parents[1].name.startswith("cpython-3.12"):
+                    parser.error("This test needs a uv-managed CPython 3.12 interpreter or a system Python.")
+                cmd += ["--ro-bind", str(python.resolve().parents[1]), str(link.parents[1])]
         if args.frames:
             args.frames.mkdir(mode=0o700)
         audio = []
@@ -97,7 +113,7 @@ def main():
                 output += audio
             subprocess.run([*cmd, *output, "--", PY, "-I", "tests/hyprland.py",
                             "--nested", scale, str(args.render_node)], check=True,
-                           stdin=subprocess.DEVNULL, timeout=120)
+                           stdin=subprocess.DEVNULL, timeout=270 if args.silent_clip else 120)
 
 
 def wait_for(test, process):
@@ -168,6 +184,8 @@ def nested(scale, render_node):
             env.update(PIPEWIRE_RUNTIME_DIR=home, PIPEWIRE_REMOTE="pipewire-0",
                        PARAGLIDE_VOICE_ENV="/voice", OMP_NUM_THREADS="2", OPENBLAS_NUM_THREADS="1")
         subprocess.run([PY, "-I", "tests/wayland.py", "--nested"], env=env, check=True, timeout=70)
+        if scale == "1.25" and Path("/phrase.mp4").is_file():
+            subprocess.run([PY, "-I", "tests/lips.py", "--clip", "/phrase.mp4"], env=env, check=True, timeout=150)
 
 
 if __name__ == "__main__":

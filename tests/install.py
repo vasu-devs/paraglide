@@ -21,6 +21,15 @@ with tempfile.TemporaryDirectory(prefix="paraglide install ") as tmp:
     assert "[Desktop Action Video]" in entry.read_text() and "[Desktop Action Control]" in entry.read_text()
     assert subprocess.check_output([launch, "--version"], env=env).startswith(b"ParaGlide ")
     original = entry.read_bytes()
+    assert b"[Desktop Action Lips]" in original and b" lips\n" in original
+    old = original[:original.index(b"[Desktop Action Lips]")]+original[original.index(b"[Desktop Action Control]"):]
+    old = old.replace(b";Lips;", b";").replace(b"spoken, silent or", b"spoken or")
+    entry.write_bytes(old+b"# user change\n")
+    assert subprocess.run([installer], env=env, capture_output=True).returncode
+    assert entry.read_bytes() == old+b"# user change\n"
+    entry.write_bytes(old)
+    subprocess.run([installer], env=env, check=True)
+    assert entry.read_bytes() == original
     for _ in range(2):
         subprocess.run([installer, "--vision"], env=env, check=True)
     assert entry.read_bytes() == original

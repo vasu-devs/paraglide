@@ -39,7 +39,7 @@ def geometry(source, court):
     return w, h
 
 
-def camera_input(device):
+def camera_input(device, seconds=CAMERA_SECONDS, *, framerate=None):
     # The GUI calls this only after an explicit, time-limited approval.
     if not re.fullmatch(r"/dev/video[0-9]{1,3}", device):
         raise Problem("Choose a V4L2 device like /dev/video0.")
@@ -49,8 +49,9 @@ def camera_input(device):
         raise Problem("Camera unavailable. Check the selected device and access.") from None
     if not stat.S_ISCHR(info.st_mode) or os.major(info.st_rdev) != 81:
         raise Problem("Choose a V4L2 video device, without a symbolic link.")
+    rate = ["-framerate", str(framerate)] if framerate is not None else []
     return ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-threads", "1",
-            "-filter_threads", "1", "-f", "video4linux2", "-i", device, "-t", str(CAMERA_SECONDS)]
+            "-filter_threads", "1", "-f", "video4linux2", *rate, "-i", device, "-t", str(seconds)]
 
 
 def get_line(proc, seconds):

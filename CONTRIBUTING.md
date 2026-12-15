@@ -16,6 +16,7 @@ Use the system Python and GTK packages listed in the [README](README.md). For th
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/web.py
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/video.py
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/referee.py
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/lips.py
 /usr/bin/python3 tests/headless.py --wayland
 /usr/bin/python3 tests/headless.py --wayland /usr/bin/python3 tests/control.py
 /usr/bin/python3 -m unittest discover -s tests -v
@@ -41,7 +42,13 @@ Use the render node for your GPU. The example below is for a single NVIDIA devic
 
 Add `--frames /tmp/new-test-folder` to save screenshots of the synthetic form to a new folder. Add `--reference /path/to/reference.mp4` for the rapid direction replay using the local `base.en` speech setup, FFmpeg and the isolated PipeWire tools described below. Only the second scale runs audio. That test turns on hands-free mode for a local button panel and checks the panel's event log after muting.
 
+Add `--silent-clip /path/to/phrase.mp4` to exercise the installed lip reader on a short, single-speaker test video. The isolated session sees a read-only copy of the input path and the reader's runtime. A file supplies the camera frames. The harness never binds a camera. Use a clear phrase that produces at least two readings so the test can switch between them.
+
 ## Optional checks
+
+For the [visual speech checks](docs/silent-input.md#repeat-the-checks), supply local media you have permission to use. The default GTK test injects a transcript. The optional test runs the installed model on both a file and a file-backed substitute for the camera. Never put face images, mouth crops, transcripts, raw recordings or downloaded checkpoints in a commit or a CI artifact.
+
+With the local `base.en` voice model and the PipeWire prerequisites below, run `/usr/bin/python3 tests/pipewire.py --switch` to check that entering silent input stops a real capture stream and that voice stays off until explicitly requested. This test needs no recording or physical device.
 
 ~~~sh
 /usr/bin/python3 tests/headless.py /usr/bin/python3 tests/meld.py
@@ -136,6 +143,7 @@ This measures command interpretation at a 448 ms pause, using identical WAVs acr
 
 - `cli.py` and `ui.py` own the single-instance launcher and GTK windows. The overlay's input region covers its actual controls.
 - `speech.py` runs in a separate Python environment. A voice activity detector and a bounded decoder queue feed the main session through JSON lines.
+- `lip_ui.py` owns the silent draft and camera approval. `lip_stream.py` supplies only pixels to `lip_worker.py`. Landmark alignment and the visual encoder run there. `lip_decode.py` combines frame scores with visual attention and local word prediction.
 - `intent.py` handles direct phrases and quotes. `scene.py` holds undoable state. `paint.py` draws both the live surface and SVG output.
 - `session.py` owns cancellation, reviews, worker lifetime and recent context. `task.py` runs a short-lived worker for app actions.
 - `controls.py` checks capabilities, ambiguity and consent. `desktop.py` talks to Linux accessibility. `web.py` and `page.js` provide an optional window with a fixed set of page actions.

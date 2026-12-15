@@ -5,7 +5,7 @@
 [![Linux checks](https://github.com/vasu-devs/paraglide/actions/workflows/linux.yml/badge.svg)](https://github.com/vasu-devs/paraglide/actions/workflows/linux.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-19566c)](LICENSE)
 
-Tell a Linux app what to do. Type or speak, see the target on screen, and interrupt with a new instruction. ParaGlide can also draw over your work and save the drawing as an SVG.
+Tell a Linux app what to do. Type, speak or [mouth an instruction silently](docs/silent-input.md). See the target on screen and interrupt with a new instruction. ParaGlide can also draw over your work and save the drawing as an SVG.
 
 <img src="docs/images/railway.png" width="760" alt="ParaGlide's native Linux overlay showing a railway clock and its three checked revisions">
 
@@ -39,7 +39,25 @@ cd paraglide
 
 Click the field, type **Draw a clock**, and press Enter. Click the status pill to type **Show ideas for a Swiss railway clock**, then **Apply those**. The clock keeps time as each change is checked off. **Export SVG** saves the current frame in `~/Documents/ParaGlide`.
 
-Run `./bin/install-desktop` to link this checkout into your application menu and `~/.local/bin`. Open **ParaGlide** to toggle the overlay. Desktops with launcher actions also offer **Toggle voice**, **Control an app**, **Edit a video** and **End session**. Keep the checkout in place. `./bin/install-desktop --remove` removes the launcher and menu entry. It doesn't change shortcuts or enable autostart.
+Run `./bin/install-desktop` to link this checkout into your application menu and `~/.local/bin`. Open **ParaGlide** to toggle the overlay. Desktops with launcher actions also offer **Toggle voice**, **Read lips**, **Control an app**, **Edit a video** and **End session**. Keep the checkout in place. `./bin/install-desktop --remove` removes the launcher and menu entry. It doesn't change shortcuts or enable autostart.
+
+## Read lips
+
+Silent input is an **experimental English reader**. It works without a microphone, Whisper or an Ollama server. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), curl and FFmpeg including ffprobe. The [optional visual speech weights](https://huggingface.co/eschmechel/auto-avsr-lrs3-vsr-int8-onnx) are for **non-commercial research**. Use them only if those terms fit your project.
+
+~~~sh
+./bin/setup-lips
+./bin/paraglide doctor --check-lips
+./bin/paraglide lips
+~~~
+
+<img src="docs/images/silent.png" width="490" alt="ParaGlide's Read lips panel with the camera and microphone off, and choices to open a clip or start a camera">
+
+In the command bar, click the lips beside the mic or press **Ctrl+L**. Choose **Start camera**, wait for **Face in view**, then press **Record phrase**. Mouth one short phrase and press **Finish**. Or use **Open clip** with a local video up to 16 seconds long. Audio is ignored.
+
+**Check the words.** Different words can look identical. Edit the reading or choose an alternative. **Insert draft** puts the words in the command bar. Press **Enter** separately to give the instruction. See [setup, privacy, measured errors and limitations](docs/silent-input.md) before relying on the result.
+
+For text output alone, `./bin/paraglide read-lips ./phrase.mp4 --json` prints up to three readings. This command works without a desktop session and cannot run an instruction. You can [measure accuracy on your own clips](docs/silent-input.md#check-your-own-instructions) offline.
 
 ## Speak
 
@@ -171,4 +189,4 @@ This is an early release. Review the target and contents before approving an act
 
 ## License
 
-[MIT](LICENSE). Third-party software and downloaded models retain their own licenses. The reference video, its audio, model weights and proprietary Skydive code are excluded.
+[MIT](LICENSE) covers ParaGlide's code. Third-party software and downloaded models retain their own licenses. The reference video, its audio, model weights, sample recordings and proprietary Skydive code are excluded. [Visual speech terms and credits](docs/silent-input.md#models-and-terms).

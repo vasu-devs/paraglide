@@ -117,6 +117,17 @@ try:
     task("Next scene")
     assert abs(t.position-2) < .065, (viewer.scenes, t.position, s.notice)
     task("seek to 1 second")
+    win.open_lips()
+    assert win.silent.active and viewer.job is None and not viewer.playing
+    assert "entry" not in win.zones and "lip_close" in win.zones
+    win.widgets["lip_close"].emit("clicked")
+    assert not win.silent.active and win.widgets["entry"].get_visible()
+    s.submit("Cut here", source="lips")
+    wait(lambda: viewer.job is None)
+    assert "00:01.000" in s.review and t.edit.cut is None
+    win.widgets["deny"].emit("clicked")
+    assert t.edit.cut is None
+    print("PASS  The silent panel opens over video and a declined silent cut leaves the timeline intact", flush=True)
     s.submit("Cut there.", source="speech")
     wait(lambda: viewer.job is None)
     assert "00:01.000" in s.review and t.edit.cut is None, (t.position, s.review, s.notice)

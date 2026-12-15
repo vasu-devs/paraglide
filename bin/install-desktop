@@ -36,22 +36,27 @@ def main():
     entry = data/"applications/io.github.vasu_devs.ParaGlide.desktop"
     program = root/"bin/paraglide"
     icon = str(root/"assets/icon.svg").replace("\\", "\\\\")
+    lips = f"""[Desktop Action Lips]
+Name=Read lips
+Exec={quoted(program)} lips
+
+"""
     contents = f"""[Desktop Entry]
 Type=Application
 Name=ParaGlide
-Comment=Give a Linux app a spoken or typed instruction
+Comment=Give a Linux app a spoken, silent or typed instruction
 Exec={quoted(program)} toggle
 Icon={icon}
 Terminal=false
 StartupNotify=false
 Categories=Utility;Accessibility;
-Actions=Listen;Control;Video;Stop;
+Actions=Listen;Lips;Control;Video;Stop;
 
 [Desktop Action Listen]
 Name=Toggle voice
 Exec={quoted(program)} listen
 
-[Desktop Action Control]
+{lips}[Desktop Action Control]
 Name=Control an app
 Exec={quoted(program)} control
 
@@ -63,6 +68,8 @@ Exec={quoted(program)} video
 Name=End session
 Exec={quoted(program)} stop
 """
+    # Only an exact v0.1 launcher from this checkout may be upgraded.
+    previous = contents.replace(lips, "").replace(";Lips;", ";").replace("spoken, silent or", "spoken or")
     entries = {entry: contents}
     control = entry.with_name("io.github.vasu_devs.ParaGlide.Control.desktop")
     profiles = ()
@@ -83,7 +90,7 @@ Categories=Utility;Accessibility;
     for path, expected in entries.items():
         if not path.is_symlink() and path.is_file():
             current = path.read_bytes()
-            choices = profiles if path == control else (expected,)
+            choices = profiles if path == control else (expected, previous)
             if any(current == value.encode() for value in choices):
                 owned[path] = current
     if options.remove:
@@ -108,7 +115,7 @@ Categories=Utility;Accessibility;
             with path.open("x") as f:
                 f.write(expected)
         elif owned[path] != expected.encode():
-            # Change only an intact, known Control shortcut from this checkout.
+            # Change only an intact, known shortcut from this checkout.
             scratch = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
             try:
                 with scratch:

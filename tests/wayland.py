@@ -185,8 +185,19 @@ try:
     print("PASS  Wayland layer shell, rendered reply, colour, size and window focus", flush=True)
     command("ask", "Get rid of that")
     wait_for(lambda: red_pixels() < 30, "Response still visible")
-    command("ask", "Draw a Swiss railway clock")
     w, h = initial.size
+    def silent_panel():
+        rect = (w//2-225, 140, w//2+225, 315)
+        return sum(abs(r-16)+abs(g-36)+abs(b-43) < 20 for r, g, b in pixels(screenshot().crop(rect)))
+    command("lips")
+    wait_for(lambda: silent_panel() > 49000, "Missing silent input panel")
+    if nested:
+        screenshot("silent-input")
+    assert any(n["pid"] == fixture.pid and n["focused"] for n in leaf_windows())
+    command("cancel")
+    wait_for(lambda: silent_panel() < 40000, "Silent input panel did not close")
+    print("PASS  Silent input panel opened and cancelled without taking the GTK app's focus", flush=True)
+    command("ask", "Draw a Swiss railway clock")
     area = (w//2-190, h//2-100, w//2+190, h//2+230)
     def face():
         return sum(r > 190 and g < 70 and b < 100 for r, g, b in pixels(screenshot().crop(area)))

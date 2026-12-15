@@ -12,8 +12,6 @@ import tempfile
 import threading
 import time
 
-from gi.repository import GLib
-
 from .film import probe
 from .intent import Problem
 
@@ -49,6 +47,7 @@ class Work:
             self.send("error", "Couldn't finish this edit. Check the source video.")
 
     def send(self, event, *args):
+        from gi.repository import GLib
         if self.stopped.is_set():
             return
         if event == "image":
@@ -66,9 +65,13 @@ class Work:
         with self.lock:
             if self.stopped.is_set():
                 raise Cancelled
-            env = options.pop("env", os.environ)
+            env = options.pop("env", None)
+            # Use two BLAS threads only for an explicitly configured worker.
+            # Ignore a larger or inherited setting from the desktop.
+            blas = "2" if env and env.get("OPENBLAS_NUM_THREADS") == "2" else "1"
             p = subprocess.Popen(args, start_new_session=True, stderr=subprocess.DEVNULL,
-                                 env={**env, "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":"1"},
+                                 env={**(os.environ if env is None else env),
+                                      "OMP_NUM_THREADS":"2", "OPENBLAS_NUM_THREADS":blas},
                                  **options)
             self.processes.append(p)
         try:
