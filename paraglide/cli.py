@@ -19,7 +19,7 @@ def parser():
     p = argparse.ArgumentParser(prog="paraglide", description="Voice, silent lip reading, text and screen annotations for Linux.")
     p.add_argument("--version", action="version", version=f"ParaGlide {__version__}")
     p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "wake", "mute", "stop", "cancel", "ask", "doctor",
-                                                 "control", "video", "referee", "lips", "read-lips"),
+                                                 "agent", "control", "video", "referee", "lips", "read-lips"),
                    default="start", help="Use wake to listen for “Hey Glide”, mute to close the mic, or lips for a silent draft.")
     p.add_argument("instruction", nargs="*", help="Text for ask, or a local video for read-lips.")
     p.add_argument("--json", action="store_true", help="With read-lips, print up to three alternative readings as JSON.")
@@ -38,6 +38,8 @@ def parser():
     p.add_argument("--model", default=os.getenv("PARAGLIDE_MODEL", ""),
                    help="Enable a locally installed Ollama model for open-ended requests.")
     p.add_argument("--local", action="store_true", help="Run an installed model for this session with cloud disabled.")
+    p.add_argument("--agent", action="store_true",
+                   help="Work towards spoken or typed goals using a local model. The mic stays off unless requested.")
     p.add_argument("--model-device", choices=("auto", "cpu"),
                    help="Local model only. Let Ollama choose a device or restrict it to the CPU.")
     p.add_argument("--port", type=int, help="Existing Ollama loopback port (default 11434).")
@@ -72,6 +74,18 @@ def parse_args(argv):
         if not application:
             p.error("choose an application after -- or omit -- to use the picker")
     args = p.parse_args(argv)
+    if args.action == "agent":
+        args.agent = True
+        args.action = "start"
+    if args.agent:
+        if not args.vocabulary:
+            args.vocabulary = "Mousepad, LibreOffice, Firefox, Chrome, Thunderbird, Text Editor, Files, Terminal, Code."
+        if args.action in {"video", "referee", "read-lips", "mute", "cancel", "stop"} or args.video:
+            p.error("use --agent with an app, a draft or a new session")
+        if args.port is None:
+            args.local = True
+        elif not args.model:
+            p.error("--agent with a self-managed server needs both --model and --port")
     if args.check_wake and args.action != "doctor":
         p.error("--check-wake is for doctor")
     if args.action == "mute" and len(argv) != 1:
@@ -114,7 +128,7 @@ def parse_args(argv):
             p.error("choose even coordinates and dimensions of at least 64 pixels")
     if args.pause is None:
         # Leave room for a short pause between spoken coordinates.
-        args.pause = 448 if args.action == "control" else 288
+        args.pause = 704 if args.agent else 448 if args.action == "control" else 288
         if movie and not match:
             args.pause = 1472
     args.control = application
@@ -139,9 +153,12 @@ def parse_args(argv):
     if args.local:
         if args.port is not None or movie:
             p.error("use --local for application control without a server port or video mode")
-        from .local import DEFAULT_MODEL, manifest_name, Problem
+        from .local import AGENT_MODEL, AGENT_STORE, DEFAULT_MODEL, VISION_STORE, manifest_name, Problem
         if not args.model:
-            args.model = DEFAULT_MODEL
+            text_agent = (args.agent and not args.vision
+                          and ((AGENT_STORE/manifest_name(AGENT_MODEL)).is_file()
+                               or not (VISION_STORE/manifest_name(DEFAULT_MODEL)).is_file()))
+            args.model = AGENT_MODEL if text_agent else DEFAULT_MODEL
         try:
             manifest_name(args.model)
         except Problem as exc:
@@ -229,6 +246,8 @@ def doctor(config):
     from .session import speech_python
     print(f"{'Voice Python':<19} {speech_python()}")
     print(f"{'Local planner':<19} {config.model or 'off'}")
+    if config.agent:
+        print(f"{'Goal agent':<19} on · reviews app changes")
     if config.local:
         import tempfile
         from pathlib import Path
@@ -333,7 +352,11 @@ def main(argv=None):
                 return 0
             return 2
         if active:
-            if args_in[3] and action not in ("stop", "cancel", "toggle"):
+            live = active.session.config
+            same_agent = (live.agent and (args_in[3] == "agent" or
+                          (args_in[3] == "agent-cuda" and live.device == "cuda"
+                           and live.speech_model == "large-v3-turbo")))
+            if args_in[3] and not same_agent and action not in ("stop", "cancel", "toggle"):
                 message = "A session is running. Stop it before changing launch options.\n"
                 if hasattr(request, "printerr_literal"):
                     request.printerr_literal(message)
@@ -402,4 +425,9 @@ def main(argv=None):
         options.discard("--phrase")
         payload = args.phrase
     new_options = "options" if args.action in ("control", "video", "referee") or options else ""
+    if args.agent and args.action != "control" and not options - {"--agent"}:
+        new_options = "agent"
+    if (args.agent and args.action != "control" and args.device == "cuda"
+            and args.speech_model == "large-v3-turbo" and options == {"--agent", "--device", "--speech-model"}):
+        new_options = "agent-cuda"
     return app.run(["paraglide", args.action, payload, new_options])

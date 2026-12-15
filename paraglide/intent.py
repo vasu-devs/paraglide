@@ -278,6 +278,8 @@ def wake_control(text: str) -> str:
         return "mute"
     if value in {"go to sleep", "go back to sleep", "stand by", "standby"}:
         return "standby"
+    if value in {"stay with me", "keep listening", "start a conversation", "start conversation mode"}:
+        return "talk"
     if value in {"read my lips", "read lips", "switch to lip reading", "start lip reading"}:
         return "lips"
     return ""

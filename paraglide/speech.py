@@ -131,6 +131,7 @@ def transcribe(model, audio, args):
     segments, _ = model.transcribe(
         samples, beam_size=args.beam, language=args.language or None,
         temperature=0, condition_on_previous_text=False, without_timestamps=True,
+        initial_prompt=getattr(args, "initial_prompt", None),
         hotwords=args.vocabulary.strip() or None,
         no_speech_threshold=.55, suppress_blank=True, max_new_tokens=224,
     )
@@ -240,7 +241,8 @@ def run(args):
         from paraglide import wake, wake_model
         detector = wake_model.load(phrase=args.phrase)
     try:
-        model = WhisperModel(args.model, device=args.device, compute_type="int8" if args.device == "cpu" else "float16",
+        precision = "int8_float16" if args.low_vram else "float16"
+        model = WhisperModel(args.model, device=args.device, compute_type="int8" if args.device == "cpu" else precision,
                              cpu_threads=args.threads, num_workers=1, local_files_only=True)
     except Exception as exc:
         if args.device == "cuda" and any(x in str(exc).lower() for x in ("cuda", "gpu", "nvidia", "cublas")):
@@ -329,6 +331,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default="base.en")
     parser.add_argument("--device", choices=["cpu", "cuda"], default="cpu")
+    parser.add_argument("--low-vram", action="store_true", help="Use 8-bit GPU weights alongside the agent model.")
     parser.add_argument("--language", default="en")
     parser.add_argument("--vocabulary", default="")
     parser.add_argument("--pause", type=int, default=288, choices=range(160, 2001), metavar="MS")
@@ -338,6 +341,7 @@ def main():
     parser.add_argument("--realtime", action="store_true", help="Pace a WAV like microphone audio.")
     parser.add_argument("--load-only", action="store_true")
     parser.add_argument("--standby", action="store_true", help="Require local Hey Glide detection.")
+    parser.add_argument("--conversation", action="store_true", help="Allow explicit, time-limited voice conversations.")
     parser.add_argument("--phrase", default="", help="English wake phrase for --standby.")
     parser.add_argument("--watch-parent", action="store_true", help=argparse.SUPPRESS)
     try:

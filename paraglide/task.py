@@ -35,6 +35,12 @@ def review(message):
         raise Problem("Skipped. The approval expired or was declined.")
 
 
+def installed_apps(name):
+    from gi.repository import Gio
+    return [a for a in Gio.AppInfo.get_all() if a.should_show()
+            and norm(name) in (norm(a.get_display_name()), norm(a.get_name()))]
+
+
 def open_app(name, ask):
     """Open an explicitly named app without giving the model a shell or URL tool."""
     from gi.repository import Gio
@@ -46,8 +52,7 @@ def open_app(name, ask):
         if not Gio.AppInfo.launch_default_for_uri(name, None):
             raise Problem("Your browser declined that address.")
         return "Asked the default browser to open the address."
-    candidates = [a for a in Gio.AppInfo.get_all() if a.should_show()
-                  and norm(name) in (norm(a.get_display_name()), norm(a.get_name()))]
+    candidates = installed_apps(name)
     if len(candidates) != 1:
         raise Problem("Use the app's full launcher name or an https:// address.")
     app = candidates[0]
@@ -90,6 +95,9 @@ class Task:
         return snapshot
 
     def execute(self, cmd):
+        if cmd.op == "agent" and self.opts.get("agent"):
+            from .agent import Agent
+            return Agent(self).run(cmd.text)
         if cmd.op == "format" and not self.opts.get("web"):
             raise Problem("Formatting needs a rich-text field in a ParaGlide web window.")
         if self.opts.get("control") and (cmd.op in {"gesture", "shortcut", "key"}

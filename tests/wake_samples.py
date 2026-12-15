@@ -45,6 +45,18 @@ EXTRA = {
     "paste": "Type Hello from London.",
     "save": "Press Control S.",
 }
+AGENT = {
+    "go": "Hey Glide, stay with me.",
+    "native": "Use the launch notes in Mousepad to write a one sentence reminder in Text Editor.",
+    "positive": "Yes.",
+    "nativechange": "Actually, make it about the date and the city only.",
+    "note": "Create a note with three ways to stay organized.",
+    "cancel": "Actually, don't save it.",
+    "autonomous": "Hey Glide, create a note with three ways to stay organized.",
+    "mute": "Hey Glide, mute the microphone.",
+    "checklist": "Use the launch notes in Mousepad to make a checklist with two tasks and save it as a note.",
+    "sleep": "Go back to sleep.",
+}
 
 
 def generate(path, output, terms, speaker=None, speed=None, seed=1):
@@ -82,7 +94,9 @@ if __name__ == "__main__":
     cli.add_argument("--speaker", type=int)
     cli.add_argument("--seed", type=int, default=1, help="ONNX noise seed for repeatable cues")
     cli.add_argument("--speed", type=float, help="Length scale for synthetic utterances")
-    cli.add_argument("--challenge", action="store_true", help="Also generate brand, near-miss and ordinary speech samples.")
+    sets = cli.add_mutually_exclusive_group()
+    sets.add_argument("--challenge", action="store_true", help="Also generate brand, near-miss and ordinary speech samples.")
+    sets.add_argument("--agent", action="store_true", help="Generate the isolated cross-app conversation.")
     args = cli.parse_args()
     cues = PROMPTS | CHALLENGE if args.challenge else PROMPTS
-    generate(args.voice, args.folder, cues | EXTRA, args.speaker, args.speed, args.seed)
+    generate(args.voice, args.folder, AGENT if args.agent else cues | EXTRA, args.speaker, args.speed, args.seed)

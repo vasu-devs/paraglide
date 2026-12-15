@@ -42,8 +42,11 @@ inputs = parser.add_mutually_exclusive_group()
 inputs.add_argument("--clip", type=Path)
 inputs.add_argument("--aligned", type=Path, help="Known aligned .npz sample with a matching .txt reference")
 parser.add_argument("--frames", type=Path)
+parser.add_argument("--agent", action="store_true", help="Use a real lip reading as part of a local drafting goal.")
 parser.add_argument("--expected", type=Path, help="Compare against an earlier CLI --json reading.")
 args = parser.parse_args()
+if args.agent and not args.clip:
+    parser.error("--agent needs a local --clip")
 if args.frames:
     args.frames.mkdir(exist_ok=True, parents=True)
 sample = args.clip or args.aligned
@@ -54,7 +57,7 @@ if sample:
         args.clip = sample
     else:
         assert sample.suffix == ".npz" and sample.with_suffix(".txt").is_file()
-win = Overlay(None, parse_args(["--target", "Draft editor", "--hands-free"]))
+win = Overlay(None, parse_args(["--target", "Draft editor", "--hands-free"] + (["--agent"] if args.agent else [])))
 s, panel = win.session, win.silent
 errors = []
 
@@ -144,8 +147,9 @@ def check_editor():
         assert "lip_camera" not in win.zones
         capture("install", 362)
         press("lip_close")
-    win.entry.set_text("Set the subject to placeholder")
-    win.entry.select_region(19, -1)
+    prefix = "Draft a short message about " if args.agent else "Set the subject to "
+    win.entry.set_text(prefix+"placeholder")
+    win.entry.select_region(len(prefix), -1)
     with contextlib.ExitStack() as stack:
         if not sample:
             stack.enter_context(patch.object(model, "installed", return_value=True))
@@ -173,7 +177,7 @@ def check_editor():
             choose(path)
         value = panel.text()
         assert value and panel.alternatives and not s.worker and not s.review
-        assert win.entry.get_text() == "Set the subject to placeholder"
+        assert win.entry.get_text() == prefix+"placeholder"
         if args.expected:
             assert [value, *panel.alternatives] == json.loads(args.expected.read_text())["readings"]
         if not sample:
@@ -190,8 +194,25 @@ def check_editor():
         press("lip_insert")
     assert not panel.active and not panel.job and not panel.frame
     assert not panel.alternatives and not panel.text() and not s.voice
-    assert win.entry.get_text() == "Set the subject to "+edited, win.entry.get_text()
+    assert win.entry.get_text() == prefix+edited, win.entry.get_text()
     assert win.lip_draft and not s.worker and not s.review
+    if args.agent:
+        win.entry.emit("activate")
+        wait(lambda: s.review or not s.worker, 90)
+        assert s.source == "lips" and s.goal and s.goal["silent"] and not s.voice and not win.lip_draft
+        assert s.goal["request"] == prefix+edited
+        assert s.review.startswith("Set 1 field in Draft editor?\n\nMessage\n"), s.notice
+        draft = s.review.split("\n\nMessage\n")[1]
+        assert draft and draft == s.goal["draft"]
+        press("allow")
+        wait(lambda: not s.worker)
+        assert not s.notice and "Verified" in s.scene.state.text
+        s.submit("Read Message")
+        wait(lambda: not s.worker)
+        assert s.scene.state.text == " ".join(draft.split()) and not s.voice and not panel.job
+        print("PASS  Real silent input supplied", len(edited.split()), "words to the agent with a typed prefix.")
+        print("PASS  Review, explicit approval and readback matched. No camera or microphone.")
+        return
     if not sample:
         capture("insert", 272)
     assert sequence(win.entry.get_text()) == [Command("fill", "subject", edited)]

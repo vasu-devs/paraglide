@@ -4,6 +4,18 @@ The target is the interaction in [the Skydive presentation](https://www.youtube.
 
 ## Proven on a real run
 
+### Goal agent
+
+The [agent checks](../CONTRIBUTING.md#goal-agent) used Qwen3 4B Instruct on this Linux laptop. For the voice run, a private PipeWire recorder received synthetic English speech. The recogniser used Whisper `large-v3-turbo` with 8-bit weights on CUDA. The test activated the GTK review button programmatically. No personal files or accounts were involved.
+
+- **Spoken work across apps.** On a headless Sway desktop, the agent read three lines from Mousepad and wrote a reminder for GNOME Text Editor. Saying “yes” left the destination blank. A spoken revision removed the project name and kept Thursday and Bristol. The actual editor text matched the approved revision. The original notes were unchanged.
+- **Hands-free work.** One utterance created a private note with three suggestions. A second task selected the two outstanding assignments from Mousepad and wrote an owner-only checklist. Both sentences, including “on Monday” and “for Friday”, matched the source. The test checked the files on disk. Saying “Actually, don't save it” during a different preview prevented the write.
+- **Multiple steps.** A separate GTK application exposed an itinerary only after a button press and a delay. The agent proposed revealing it, waited, read the destination city and proposed writing that city into another GTK app. Both steps needed approval. The test read back the field. A follow-up question used the same window to distinguish departure from arrival. A manual change during another review stopped the edit.
+- **Web drafts.** The agent prepared a subject and body in a disconnected WebKit form. A change to the recipient invalidated the proposal. A fresh approved draft matched both fields and remained unsent.
+- **Silent input.** With a typed prefix and 32 words from the video-only clip described below, the agent drafted a short message. Approval and readback succeeded in another process. The test checked the handoff, without scoring the meaning of the message.
+
+Earlier development runs exposed two failure modes. A generated checklist changed “on Monday” to “by Monday”. The extractor now selects whole source passages. A misheard opening word also caused a correction to be missed. The app can recognise editing instructions after a hesitation, but a review can still contain an earlier or incorrect draft. Read it before accepting.
+
 ### Voice wake
 
 In an isolated Linux session, PipeWire delivered speech through a virtual microphone to the normal `pw-record` process. The worker used the English CPU keyword detector and Whisper `base.en`. The test checked the GTK states, the effect on a separate app and the recording streams in the PipeWire graph.
@@ -160,6 +172,7 @@ See [the reproduction commands](../CONTRIBUTING.md) and [the current Linux check
 
 | Part of the demonstration | Current boundary |
 | --- | --- |
+| Goal agent | No guarantee of correct reasoning, factual accuracy, successful completion in arbitrary software or recovery from partial edits. The agent uses selected windows, checks up to eight decisions and asks for approval before acting in an app. It can create a new local text note on an explicit request. |
 | Voice wake | No test on a personal physical microphone, the user's voice, a live sign-in, far-field conversation or sustained room noise. A custom-name score can't predict recognition of “Hey Glide”. Anyone or any recording can trigger it. |
 | Silent input | Personal accuracy, physical camera compatibility and arbitrary silent instructions are unverified. The small silent sample starts with aligned mouth crops. The full-frame tests use ordinary speech and can't establish accuracy for silent mouthing. |
 | Always-on computer understanding and fast interruption | No continuous desktop video stream or proprietary model. Live microphone quality, room noise, accents, user-specific shortcuts and full end-to-end latency need separate checks. |

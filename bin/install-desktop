@@ -22,8 +22,10 @@ def main():
     actions.add_argument("--remove", action="store_true", help="Remove only the launchers belonging to this checkout.")
     actions.add_argument("--vision", action="store_true",
                          help="Also install ParaGlide Control for private apps with a local vision model.")
+    cli.add_argument("--agent", action="store_true",
+                     help="Use the local goal agent in the main launcher and any requested Wake shortcut.")
     cli.add_argument("--cuda-voice", action="store_true",
-                     help="With --vision, use the cached large-v3-turbo speech model on CUDA when unmuted.")
+                     help="With --vision or --agent, use the cached large-v3-turbo speech model on CUDA when unmuted.")
     cli.add_argument("--voice-wake", action="store_true",
                      help="Also add a searchable ParaGlide Wake shortcut. Launching it opens the mic.")
     cli.add_argument("--phrase", metavar="WORDS",
@@ -34,11 +36,11 @@ def main():
     startup.add_argument("--no-wake-at-login", action="store_true",
                          help="Remove this checkout's standby login entry. Leave the menu and this session alone.")
     options = cli.parse_args()
-    if options.cuda_voice and not options.vision:
-        cli.error("--cuda-voice applies to the --vision shortcut")
-    if options.remove and (options.voice_wake or options.wake_at_login):
+    if options.cuda_voice and not (options.vision or options.agent):
+        cli.error("--cuda-voice needs --vision or --agent")
+    if options.remove and (options.voice_wake or options.wake_at_login or options.agent):
         cli.error("--remove already covers the wake and login shortcuts")
-    if options.no_wake_at_login and (options.vision or options.voice_wake or options.remove):
+    if options.no_wake_at_login and (options.vision or options.voice_wake or options.remove or options.agent):
         cli.error("use --no-wake-at-login on its own")
     root = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(root))
@@ -107,12 +109,23 @@ Exec={quoted(program)} stop
     # Only exact earlier launchers from this checkout may be upgraded.
     v2 = contents.replace(wake, "").replace(";Wake;Mute;", ";")
     v1 = v2.replace(lips, "").replace(";Lips;", ";").replace("spoken, silent or", "spoken or")
-    entries = {entry: contents}
+    cuda = " --device cuda --speech-model large-v3-turbo"
+    modes = ("", " --agent", " --agent" + cuda)
+    mode = modes[2 if options.cuda_voice else 1] if options.agent else ""
+
+    def main_entry(flags):
+        result = contents
+        for action in ("toggle", "listen", "wake", "lips", "control"):
+            line = f"Exec={quoted(program)} {action}"
+            result = result.replace(line + "\n", line + flags + "\n")
+        return result
+
+    entries = {entry: main_entry(mode)}
     shortcut = entry.with_name(login.name)
 
-    def wake_entry(path, phrase):
+    def wake_entry(path, phrase, flags=mode):
         name = phrase or DEFAULT
-        args = f" --phrase {quoted(phrase)}" if phrase else ""
+        args = flags + (f" --phrase {quoted(phrase)}" if phrase else "")
         if path == login:
             return f"""[Desktop Entry]
 Type=Application
@@ -157,8 +170,8 @@ Icon={icon}
 Terminal=false
 StartupNotify=false
 Categories=Utility;Accessibility;
-""" for flags in ("", " --device cuda --speech-model large-v3-turbo"))
-        entries[control] = profiles[1] if options.cuda_voice else profiles[0]
+""" for flags in ("", cuda, " --agent", " --agent" + cuda))
+        entries[control] = profiles[2*int(options.agent) + int(options.cuda_voice)]
     linked = launcher.is_symlink() and launcher.readlink() == program
     owned = {}
     for path, expected in entries.items():
@@ -167,11 +180,11 @@ Categories=Utility;Accessibility;
             if path in (shortcut, login):
                 # Recover the old choice solely to compare the entire file
                 # against a known template, including the checkout's path.
-                match = re.search(rb' wake --phrase "([A-Za-z ]{3,32})"\n', current)
+                match = re.search(rb' --phrase "([A-Za-z ]{3,32})"\n', current)
                 previous = match[1].decode("ascii") if match else None
-                choices = (wake_entry(path, previous),)
+                choices = tuple(wake_entry(path, previous, flags) for flags in modes)
             elif path == entry:
-                choices = (expected, v1, v2)
+                choices = (v1, v2, *(main_entry(flags) for flags in modes))
             else:
                 choices = profiles
             if any(current == value.encode() for value in choices):

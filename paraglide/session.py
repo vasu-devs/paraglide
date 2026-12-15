@@ -16,6 +16,8 @@ from pathlib import Path
 from gi.repository import GLib
 
 from .controls import short
+from .goals import (read_only, retracts, revision, route, save_previous, transfer_previous,
+                    uses_previous, wants_document)
 from .intent import LOCAL, Command, Problem, sequence, spoken, voice_text, wake_control
 from .scene import Mark, Scene, State
 
@@ -41,8 +43,12 @@ def voice_argv(config):
             "--model", config.speech_model, "--language", config.language,
             "--device", config.device, "--pause", str(config.pause), "--beam", str(config.beam),
             "--threads", str(config.threads), "--vocabulary=" + config.vocabulary]
+    if getattr(config, "agent", False) and config.device == "cuda":
+        argv.append("--low-vram")
     if config.standby or config.check_wake:
         argv += ["--standby", "--watch-parent"]
+        if getattr(config, "agent", False):
+            argv.append("--conversation")
         if config.phrase:
             argv += ["--phrase", config.phrase]
     return argv
@@ -144,6 +150,7 @@ class Session:
         self.listening = False
         self.input_muted = False
         self.awake = False
+        self.conversing = False
         self.open_lips = None
         self.speaking = False
         self.decoding = False
@@ -154,6 +161,10 @@ class Session:
         self.review = ""
         self.aim = None
         self.context = deque(maxlen=3)
+        self.goal = None
+        self._offered = ""
+        self._preview = None
+        self._checking = False
         self.pending = deque()
         self.pace = .18
         self.turn = ""
@@ -186,7 +197,7 @@ class Session:
                 return "Starting…"
             if self.decoding and not self.speaking:
                 return "Decoding…"
-            if self.config.standby and not self.awake:
+            if self.config.standby and not self.awake and not self.conversing:
                 if self.speaking:
                     return "Checking…"
                 if self.config.phrase:
@@ -214,6 +225,11 @@ class Session:
             self.lips.close()
         self._forget_notes(wait=closing)
         self.pending.clear()
+        self.goal = None
+        if self._preview is not None:
+            self.scene.state, self._preview = self._preview, None
+        self._offered = ""
+        self._checking = False
         self._format_followup = None
         self.expected_field = ""
         self.closing_desk = False
@@ -284,6 +300,7 @@ class Session:
         if self.scene.state.mapping:
             self.scene.do(Command("map_end"))
         self._conversation = False
+        self.context.clear()
         self.cancel()
 
     def submit(self, text, source="text", expected_field=""):
@@ -301,7 +318,15 @@ class Session:
                 return
             if source != "speech":
                 self.disarm()
-            if natural and self.review and steps[0].op not in ("stop", "quit"):
+            raw = voice_text(text, wake) if natural else text.strip()
+            agent = getattr(self.config, "agent", False) and not self.video and not self.scene.state.mapping
+            if agent and self.goal and self.worker and retracts(raw):
+                self.interrupt()
+                self.note("Stopped.", 1.5)
+                return
+            revising = (agent and self.goal and steps[0].op not in ("stop", "quit")
+                        and revision(raw, reviewing=bool(self.review)))
+            if natural and self.review and steps[0].op not in ("stop", "quit") and not revising:
                 return  # A transcript is never consent.
             if len(steps) > 1 and any(step.op == "map_start" for step in steps):
                 raise Problem("Start a live diagram as a separate instruction.")
@@ -332,10 +357,36 @@ class Session:
             if self.video:
                 if source != "speech":
                     self._speech_cutoff = time.monotonic()
-                raw = voice_text(text, wake) if natural else text
                 self.video.submit(raw, source)
                 return
+            if agent:
+                steps = route(raw, steps, revising)
+            goal = None
+            if steps[0].op == "agent":
+                if revising:
+                    goal = dict(self.goal, changes=[*self.goal.get("changes", []), raw])
+                    if len(goal["changes"]) > 5:
+                        self.cancel()
+                        raise Problem("Please restate the task with your latest changes.")
+                else:
+                    goal = {"request": raw}
+                    if uses_previous(raw) and (self.goal or transfer_previous(raw) or save_previous(raw)):
+                        if not self.goal or not self.goal.get("draft"):
+                            self.cancel()
+                            raise Problem("I need a draft first. Tell me what to include.")
+                        goal["draft"] = self.goal["draft"]
+                        goal["silent"] = self.goal.get("silent", False)
+                        if save_previous(raw):
+                            goal["copy"] = True
+                        elif transfer_previous(raw):
+                            goal["transfer"] = True
+                        elif read_only(raw):
+                            goal["windows"] = self.goal.get("windows", [])
+                            goal["topic"] = self.goal["request"][:400]
+                if source == "lips":
+                    goal["silent"] = True
             self.cancel()
+            self.goal = goal
             self.note("")
             if source != "speech":
                 self._speech_cutoff = time.monotonic()
@@ -371,6 +422,7 @@ class Session:
                         self._conversation = False
                     if cmd.op == "clear":
                         self.numbers = {}
+                        self.context.clear()
                     if cmd.op == "apply":
                         self._schedule(self._advance, .58)
                         self.refresh()
@@ -389,6 +441,7 @@ class Session:
                 raise Problem("The local model service stopped. Reopen ParaGlide to start it again.")
             opts = dict(target=self.target, numbers=self.numbers, screen=self.screen, web=bool(self.web),
                         expected_field=self.expected_field,
+                        agent=bool(self.goal), goal=self.goal, pinned=bool(getattr(self.config, "target", "")),
                         control=bool(self.desk),
                         model=self.config.model, port=self.config.port, vision=self.config.vision,
                         context=list(self.context), source=self.source,
@@ -402,6 +455,51 @@ class Session:
         except (OSError, Problem) as exc:
             self.cancel()
             self.note(str(exc))
+
+    def _check_document(self):
+        if not self._offered or not self.worker:
+            return
+        if self.speaking or self.decoding or self.awake:
+            self._schedule(self._check_document, .15)
+            return
+        try:
+            self._checking = True
+            self.status = "Checking"
+            self.worker.send("check")
+        except Problem as exc:
+            self.cancel()
+            self.note(str(exc))
+
+    def _document(self, kind, text):
+        from .documents import publish
+        if (not self.goal or self.goal.get("saved") or not wants_document(self.goal["request"])
+                or text != self.goal.get("draft")):
+            self.cancel()
+            self.note("Please ask explicitly to save a note.")
+            return
+        if kind == "offer":
+            self._offered = text
+            self._preview = self.scene.state
+            self.scene.state = replace(self._preview, text=text[:2000])
+            self.status = "Preview"
+            self._schedule(self._check_document, 1.8)
+            return
+        if (not self._checking or self._offered != text or self.speaking or self.decoding or self.awake):
+            self.cancel()
+            self.note("Paused before saving the note.")
+            return
+        self._checking = False
+        self._offered = ""
+        try:
+            path = publish(self.config.export_dir, text)
+        except (OSError, Problem) as exc:
+            self.cancel()
+            self.note(f"Couldn't verify the note. {exc}")
+            return
+        self.goal["saved"] = True
+        self.scene.state, self._preview = self._preview, None
+        self.scene.say(text)
+        self.note("Saved " + str(path), 8)
 
     def _schedule(self, func, delay):
         def run():
@@ -433,8 +531,18 @@ class Session:
                 self.numbers = {}
         elif kind == "numbers":
             self.numbers = event["value"]
+        elif kind == "scope" and self.goal:
+            self.goal["windows"] = event["windows"]
+        elif kind == "opened" and self.goal:
+            self.goal["request"] = text
+        elif kind == "draft" and self.goal:
+            self.goal["draft"] = text
+        elif kind in {"offer", "document"}:
+            self._document(kind, text)
         elif kind == "say":
             self.scene.say(text)
+        elif kind == "notice":
+            self.note(text)
         elif kind == "marks":
             self.scene.annotate([Mark(**m) for m in event["marks"]], text)
             if event.get("visual"):
@@ -473,6 +581,8 @@ class Session:
         self.refresh()
 
     def respond(self, yes):
+        if yes and self.goal and (self.speaking or self.decoding or self.awake):
+            return  # A spoken correction in flight takes priority.
         previous = self._speech_cutoff
         self.disarm()
         if self.closing_desk:
@@ -574,7 +684,7 @@ class Session:
 
     def disarm(self):
         if self.voice and self.config.standby:
-            self.awake = False
+            self.awake = self.conversing = False
             self._speech_cutoff = time.monotonic()
             try:
                 self.voice.send("disarm")
@@ -604,7 +714,7 @@ class Session:
         if self.voice:
             self.voice.close(wait=wait)
             self.voice = None
-        self.input_muted = self.awake = self.listening = self.speaking = self.decoding = False
+        self.input_muted = self.awake = self.listening = self.speaking = self.decoding = self.conversing = False
         if self.notice == MUTED:
             self.notice = ""
         self.level = 0
@@ -617,19 +727,28 @@ class Session:
         if kind == "listening":
             self.listening = True
             self.input_muted = False
+            if getattr(self.config, "agent", False) and self.model_host:
+                self.model_host.warm()
             if self.config.phrase:
                 self.note(f"Say “{self.config.phrase}” to start.")
             elif self.notice == MUTED:
                 self.note("")
         elif kind == "input-muted":
             self.input_muted = True
-            self.speaking = self.listening = self.decoding = self.awake = False
+            self.speaking = self.listening = self.decoding = self.awake = self.conversing = False
             self.level = 0
             self._speech_cutoff = time.monotonic()
             self.note(MUTED, 6)
         elif kind == "standby":
-            self.speaking = self.decoding = self.awake = False
+            self.speaking = self.decoding = self.awake = self.conversing = False
             self.level = 0
+        elif kind == "conversation":
+            self.decoding = self.awake = False
+            self.conversing = event["recorded_at"] > self._speech_cutoff
+            if self.conversing:
+                self.note("Listening until 30 seconds of silence. Say “go to sleep” for standby.", 3)
+            else:
+                self.disarm()
         elif kind == "awake":
             self.decoding = False
             self.awake = event["recorded_at"] > self._speech_cutoff
@@ -645,8 +764,12 @@ class Session:
         elif kind == "level":
             self.level = event["amount"]
         elif kind == "transcript":
-            self.decoding = False
+            self.decoding = self.awake = False
             at = event.get("recorded_at", time.monotonic())
+            if (at > self._speech_cutoff and getattr(self.config, "agent", False)
+                    and wake_control(event["text"]) == "mute"):
+                self.mute()
+                return
             if self.config.standby:
                 if at <= self._speech_cutoff:
                     return
@@ -684,6 +807,10 @@ class Session:
             self.note(event.get("text", "The microphone stopped."), 7)
         elif kind in {"skipped", "unclear"}:
             self.decoding = False
+            if self._offered:
+                self.cancel()
+                self.note("I missed that. Stopped before saving.")
+                return
             self.note("Couldn't hear that clearly.", 2)
         self.refresh()
 

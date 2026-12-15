@@ -78,7 +78,25 @@ with tempfile.TemporaryDirectory(prefix="paraglide install ") as tmp:
     for _ in range(2):
         subprocess.run([installer, "--no-wake-at-login"], env=env, check=True)
     assert not login.exists() and wake.exists() and launch.is_symlink() and vision.read_bytes() == fast
+    for _ in range(2):
+        subprocess.run([installer, "--agent", "--vision", "--voice-wake", "--cuda-voice"], env=env, check=True)
+    flags = " --agent --device cuda --speech-model large-v3-turbo\n"
+    assert " toggle"+flags in entry.read_text() and " listen"+flags in entry.read_text()
+    assert " lips"+flags in entry.read_text() and " wake"+flags in entry.read_text()
+    assert " control --local --vision"+flags in vision.read_text() and " wake"+flags in wake.read_text()
+    assert " mute\n" in wake.read_text() and " stop\n" in entry.read_text()
+    assert not login.exists() and "--listen" not in entry.read_text()
+    if shutil.which("desktop-file-validate"):
+        subprocess.run(["desktop-file-validate", entry, vision, wake], env=env, check=True)
+    subprocess.run([installer, "--agent", "--voice-wake", "--phrase", "Hello Computer"], env=env, check=True)
+    assert ' wake --agent --phrase "Hello Computer"\n' in wake.read_text() and not login.exists()
+    custom = entry.read_bytes()+b"# custom\n"
+    entry.write_bytes(custom)
+    assert subprocess.run([installer, "--agent"], env=env, capture_output=True).returncode
+    assert entry.read_bytes() == custom
+    entry.write_bytes(custom.removesuffix(b"# custom\n"))
     subprocess.run([installer, "--wake-at-login"], env=env, check=True)
+    assert entry.read_bytes() == original and wake.read_bytes() == plain and login.read_bytes() == own
     if shutil.which("desktop-file-validate"):
         subprocess.run(["desktop-file-validate", entry, vision, wake, login], env=env, check=True)
     subprocess.run([installer, "--vision"], env=env, check=True)

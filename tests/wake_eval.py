@@ -8,6 +8,7 @@ from itertools import chain
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -21,6 +22,7 @@ if __name__ == "__main__":
 
 from paraglide import speech, wake, wake_model
 from paraglide.intent import Problem, spoken, wake_control
+from paraglide.numerals import number_words
 
 EXPECTED = {
     "hear": "hear", "short": "awake", "clock": "clock", "turn": "awake", "fill": "amber",
@@ -46,18 +48,70 @@ def intent(event):
     return step.op
 
 
-def score(detector, model, path, opts):
+def decode(detector, model, path, opts):
     if not path.is_file():
         raise ValueError(f"Expected a local WAV file at {path}")
     with wave.open(str(path), "rb") as src:
         seconds = src.getnframes()/src.getframerate()
-    args = SimpleNamespace(wav=str(path), realtime=False, watch_parent=False, pause=288,
+    args = SimpleNamespace(wav=str(path), realtime=False, watch_parent=False, pause=opts.pause,
+                           conversation=opts.agent,
                            phrase=opts.phrase, vocabulary=opts.vocabulary, beam=3, language="en")
     with redirect_stdout(StringIO()) as buf:
         wake.monitor(detector, model, args)
-    events = [json.loads(line) for line in buf.getvalue().splitlines()]
-    result = [intent(event) for event in events if event["event"] in {"awake", "transcript"}]
+    return seconds, [json.loads(line) for line in buf.getvalue().splitlines()]
+
+
+def score(detector, model, path, opts):
+    seconds, events = decode(detector, model, path, opts)
+    result = [intent(event) if event["event"] != "conversation" else "conversation"
+              for event in events if event["event"] in {"awake", "transcript", "conversation"}]
     return seconds, sum(e["event"] == "start" for e in events), result
+
+
+def normalized(text):
+    return tuple(re.findall(r"\w+", number_words(text.casefold())))
+
+
+def goal_events(events):
+    """Keep extra and missing turns visible. Never execute a transcript."""
+    return [normalized(e["text"]) if e["event"] == "transcript" else e["event"]
+            for e in events if e["event"] in {"conversation", "awake", "transcript", "unclear", "skipped"}]
+
+
+def goal_counts(detector, model, opts, prompts):
+    """Replay complete, independent conversations including the initial wake."""
+    scenarios = {
+        "one_request": ("autonomous",),
+        "revision": ("go", "native", "positive", "nativechange"),
+        "checklist": ("go", "checklist", "sleep"),
+        "cancellation": ("go", "note", "cancel"),
+    }
+    total = Counter()
+    with tempfile.TemporaryDirectory() as temp:
+        path = Path(temp)/"sample.wav"
+        for index, folder in enumerate(opts.folders):
+            for name, cues in scenarios.items():
+                with wave.open(str(path), "wb") as out:
+                    out.setparams((1, 2, speech.RATE, 0, "NONE", ""))
+                    for cue in cues:
+                        with wave.open(str(folder/(cue+".wav")), "rb") as src:
+                            if src.getparams()[:3] != (1, 2, speech.RATE):
+                                raise ValueError("Use mono 16-bit, 16 kHz WAVs from wake_samples.py.")
+                            out.writeframes(src.readframes(src.getnframes()))
+                        out.writeframes(bytes(3*speech.RATE))  # 1.5 s of silence between utterances
+                _, events = decode(detector, model, path, opts)
+                observed = goal_events(events)
+                expected = ["conversation" if cue == "go" else normalized(
+                    prompts[cue].removeprefix("Hey Glide, ")) for cue in cues]
+                exact = expected == observed
+                total[name] += int(exact)
+                total["attempts"] += 1
+                total["exact"] += int(exact)
+                if opts.details:
+                    print(json.dumps(dict(folder=index, scenario=name, exact=exact, events=len(observed),
+                                          matched=[i < len(observed) and row == observed[i]
+                                                   for i, row in enumerate(expected)])), flush=True)
+    print(json.dumps(dict(model=opts.model, device=opts.device, speakers=len(opts.folders), **total), sort_keys=True))
 
 
 def recordings(paths):
@@ -116,9 +170,9 @@ def challenge_counts(target, candidates, result):
 def main():
     os.environ.update(OMP_NUM_THREADS="2", OPENBLAS_NUM_THREADS="1", ORT_DISABLE_TELEMETRY="1",
                       HF_HUB_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
-    from wake_samples import PROMPTS, CHALLENGE
+    from wake_samples import PROMPTS, CHALLENGE, AGENT
     cli = ArgumentParser(description=__doc__)
-    cli.add_argument("folders", type=Path, nargs="*", help="Folders from tests/wake_samples.py --challenge")
+    cli.add_argument("folders", type=Path, nargs="*", help="Folders from wake_samples.py --challenge or --agent")
     cli.add_argument("--ordinary", type=Path, action="append", default=[],
                      help="A mono PCM 16 kHz negative WAV or folder with no intended wake phrase.")
     cli.add_argument("--librispeech", type=Path, metavar="TEST-OTHER.TAR.GZ",
@@ -129,8 +183,15 @@ def main():
     cli.add_argument("--model", default="base.en")
     cli.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
     cli.add_argument("--vocabulary", default="")
+    cli.add_argument("--agent", action="store_true", help="Use the agent's pause, hints and CUDA precision.")
+    cli.add_argument("--goals", action="store_true", help="Score agent cue sequences from wake_samples.py --agent.")
     cli.add_argument("--details", action="store_true", help="Include per-cue classifications without transcripts.")
     opts = cli.parse_args()
+    if opts.goals and (not opts.agent or not opts.folders or opts.ordinary or opts.wake_only or opts.librispeech):
+        cli.error("Use --goals with --agent and one or more agent cue folders only.")
+    from paraglide.cli import parse_args
+    config = parse_args(["wake", "--vocabulary="+opts.vocabulary] + (["--agent"] if opts.agent else []))
+    opts.vocabulary, opts.pause = config.vocabulary, config.pause
     if not (opts.folders or opts.ordinary or opts.wake_only or opts.librispeech):
         cli.error("Specify at least one audio folder or recording.")
     if opts.phrase and (opts.folders or opts.librispeech):
@@ -141,8 +202,11 @@ def main():
     from faster_whisper import WhisperModel
     onnxruntime.disable_telemetry_events()
     detector = wake_model.load(phrase=opts.phrase)
+    precision = "int8_float16" if opts.agent else "float16"
     model = WhisperModel(opts.model, device=opts.device, cpu_threads=2, num_workers=1,
-                         local_files_only=True, compute_type="int8" if opts.device == "cpu" else "float16")
+                         local_files_only=True, compute_type="int8" if opts.device == "cpu" else precision)
+    if opts.goals:
+        return goal_counts(detector, model, opts, AGENT)
     total = Counter()
     for index, folder in enumerate(opts.folders):
         for name in PROMPTS | CHALLENGE:

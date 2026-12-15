@@ -15,16 +15,18 @@ import sys
 import threading
 import time
 
-from .intent import wake_control
+from .intent import QUIT, STOP, strip_intro, wake_control
 from .speech import (FRAME, MAX_QUEUE_AGE, RATE, Gate, emit, input_muted, probabilities,
                      publish, source, transcribe)
 
 WINDOW = 8
+CONVERSATION = 30
 PREFIX_FRAMES = 70  # 2.24 seconds, including the VAD pre-roll.
 PREFIX = re.compile(r"^\s*hey[\s,.!?–—-]*(?:para[\s-]*)?glide\b[\s,.!?:;–—-]*", re.I)
 # Include ordinary, similar-sounding alternatives. A prompt with only the
 # product name can turn a greeting like “hey, glad…” into a false command.
 HINTS = "Hey Glide. Hey ParaGlide. Hey, glad you came. Clive. Mute the microphone. Read my lips."
+MUTE_HINTS = "Hey Glide, mute the microphone. Hey ParaGlide. Hey, glad you came. Clive. End the session. Read my lips."
 
 
 class InputMuted(Exception):
@@ -107,8 +109,14 @@ class Wake:
             self.prefix = re.compile(r"^\s*"+words+r"\b[\s,.!?:;–—-]*", re.I)
             hints = phrase+". Mute the microphone. Read my lips."
         self.hinted.vocabulary = (hints+" "+args.vocabulary).strip()
+        self.follow_args = copy(args)
+        if getattr(args, "conversation", False) and args.vocabulary:
+            # The follow-up has no wake prefix. Prime desktop terminology
+            # without nudging the recogniser to insert the wake phrase.
+            self.follow_args.initial_prompt = "Use the apps on this Linux desktop. " + args.vocabulary
         self.live = not args.wav or args.realtime
         self.deadline = self.origin = 0.
+        self.conversation = False
         self.last = 0
         self.gate = Gate(args.pause)
         self.onset = self.until = self.speech_end = 0.
@@ -118,6 +126,7 @@ class Wake:
 
     def standby(self, skip=False):
         self.deadline = self.origin = 0.
+        self.conversation = False
         self.active = self.followup = False
         self.stream = None
         self.gate = Gate(self.args.pause)
@@ -201,21 +210,48 @@ class Wake:
             return
         self.active = False
         emit("end")
-        text, elapsed = transcribe(self.model, audio, self.args if self.followup else self.hinted)
+        text, elapsed = transcribe(self.model, audio, self.follow_args if self.followup else self.hinted)
+        value = command(text, self.followup, self.prefix)
+        # A prompt containing the complete microphone command helps with
+        # accented speech but also turns sound-alikes into false wakes.
+        # It can only close an already active mic. Never let a second
+        # decode wake the assistant, approve a review or start a new task.
+        if (getattr(self.args, "conversation", False) and not getattr(self.args, "phrase", None)
+                and value and not wake_control(value)
+                and re.fullmatch(r"\w+ (?:the )?(?:mic|microphone)[.!?]*", value, re.I)):
+            retry = copy(self.args)
+            retry.vocabulary = (MUTE_HINTS+" "+self.args.vocabulary).strip()
+            heard, extra = transcribe(self.model, audio, retry)
+            elapsed += extra
+            candidate = command(heard, self.followup, self.prefix)
+            if candidate and wake_control(candidate) == "mute":
+                value = candidate
         if not self.args.wav and input_muted():
             raise InputMuted
-        value = command(text, self.followup, self.prefix)
+        clock = time.monotonic() if self.live else self.speech_end
+        if (value and getattr(self.args, "conversation", False)
+                and wake_control(value) == "talk"):
+            self.conversation = True
+            self.deadline = clock + CONVERSATION
+            emit("conversation", recorded_at=self.origin or self.onset)
+            self.origin = 0.
+            return
         if value == "":
             # A follow-up like “turn on” still belongs to the original wake.
             self.origin = self.origin or self.onset
             # Allow eight seconds after the visible cue, including on slower
             # CPUs. File replays instead use the original audio timeline.
-            self.deadline = (time.monotonic() if self.live else self.speech_end)+WINDOW
+            self.deadline = clock + (CONVERSATION if self.conversation else WINDOW)
             emit("awake", recorded_at=self.origin, elapsed_ms=elapsed)
             return
         if value:
             # An interrupted wake cannot authorize a later unprefixed command.
             publish(value, self.origin or self.onset, elapsed, self.until)
+            if (self.conversation and not wake_control(value)
+                    and strip_intro(value).casefold().rstrip(" .!?,") not in STOP | QUIT):
+                self.origin = 0.
+                self.deadline = clock + CONVERSATION
+                return
         elif self.followup:
             emit("unclear")
         self.standby()

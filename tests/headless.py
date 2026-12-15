@@ -83,7 +83,9 @@ def main(argv):
             # needs time to run the optional visual speech decoder.
             cpu_vision = len(argv) > 2 and pathlib.Path(argv[1]).name == "vision.py" and "--local-cpu" in argv
             wake_clip = len(argv) > 1 and pathlib.Path(argv[1]).name == "wake_live.py" and pathlib.Path("/phrase.mp4").is_file()
-            timeout = 360 if cpu_vision else 225 if wake_clip else 150
+            agent = ("--agent" in argv or any(pathlib.Path(arg).name in ("agent_live.py", "agent_voice.py")
+                                              for arg in argv[1:]))
+            timeout = 380 if agent else 360 if cpu_vision else 225 if wake_clip else 150
             return subprocess.run(argv, env=env, timeout=timeout).returncode
 
 

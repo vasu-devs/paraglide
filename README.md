@@ -5,13 +5,13 @@
 [![Linux checks](https://github.com/vasu-devs/paraglide/actions/workflows/linux.yml/badge.svg)](https://github.com/vasu-devs/paraglide/actions/workflows/linux.yml)
 [![MIT license](https://img.shields.io/badge/license-MIT-19566c)](LICENSE)
 
-Tell a Linux app what to do. Type, speak or [mouth an instruction silently](docs/silent-input.md). See the target on screen and interrupt with a new instruction. ParaGlide can also draw over your work and save the drawing as an SVG.
+Give a Linux desktop a goal by voice. ParaGlide can look up a detail in one app, draft a reply in another, and change course when you interrupt. You can also type or [mouth an instruction silently](docs/silent-input.md).
 
-<img src="docs/images/railway.png" width="760" alt="ParaGlide's native Linux overlay showing a railway clock and its three checked revisions">
+<img src="docs/images/agent.png" width="800" alt="ParaGlide showing a revised reminder for GNOME Text Editor beside the original launch notes in Mousepad">
 
 This experimental GTK app is inspired by [the Skydive demo](https://www.youtube.com/watch?v=suIHOhNhgao&t=455s). It is an independent implementation. Direct commands use Linux accessibility, voice uses offline Whisper, and open-ended requests can use a local Ollama model. No account or API key is required.
 
-**[See the demo comparison and test results](docs/evidence.md)** · [Commands](docs/commands.md) · [Privacy and limits](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+**[Try the agent](docs/agent.md)** · [Demo comparison and test results](docs/evidence.md) · [Commands](docs/commands.md) · [Privacy and limits](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 ## Run it
 
@@ -40,6 +40,24 @@ cd paraglide
 Click the field, type **Draw a clock**, and press Enter. Click the status pill to type **Show ideas for a Swiss railway clock**, then **Apply those**. The clock keeps time as each change is checked off. **Export SVG** saves the current frame in `~/Documents/ParaGlide`.
 
 Run `./bin/install-desktop` to link this checkout into your application menu and `~/.local/bin`. Open **ParaGlide** to toggle the overlay. Desktops with launcher actions also offer **Toggle voice**, **Listen for Hey Glide**, **Mute microphone**, **Read lips**, **Control an app**, **Edit a video** and **End session**. Keep the checkout in place. The installer leaves your keybindings alone and starts nothing by default.
+
+## Give it a goal
+
+For open-ended work, install [Ollama](https://ollama.com/) and curl. Voice also needs [uv](https://docs.astral.sh/uv/getting-started/installation/) and either PipeWire's `pw-record` or ALSA's `arecord`. Close any earlier ParaGlide session, then run these commands in the checkout.
+
+~~~sh
+./bin/setup-model --agent
+./bin/setup-wake
+./bin/install-desktop --agent --voice-wake
+~~~
+
+Open **ParaGlide** to type with the mic off. For voice, unmute the selected input in Linux and open **ParaGlide Wake**. Wait for the **“Hey Glide”** badge. Say **“Hey Glide, create a note with three ways to stay organized.”** Look in `~/Documents/ParaGlide`. An explicit request for a new note can create a private text file after a brief preview, without a click.
+
+For a conversation, say **“Hey Glide, stay with me.”** Wait for **Listening**. With the [sample launch notes](docs/agent.md#work-across-apps) in Mousepad and a blank document open in GNOME Text Editor, try **“Use the launch notes in Mousepad to write a one-sentence reminder in Text Editor.”** During review, say **“Actually, make it about the date and the city only.”** Click **Allow once** to apply the revised text. The agent reads the field back and reports what it verified. The editor controls saving.
+
+Standby keeps the mic open. Anyone nearby can speak during the conversation. After 30 seconds of silence, the wake phrase is required again. Click the canopy or run `./bin/paraglide mute` to close the microphone. No login service is enabled by these commands.
+
+See [agent setup, corrections and limits](docs/agent.md) for the typed-only and GPU paths. ParaGlide works with accessible apps and short drafts. It can misunderstand speech or generate mistakes. Keep sensitive work outside the session.
 
 ## Read lips
 

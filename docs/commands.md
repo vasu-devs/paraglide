@@ -4,6 +4,23 @@ Start `./bin/paraglide` and click the instruction field. If the bar is folded, c
 
 <img src="images/ask.png" width="560" alt="The ParaGlide command field, microphone, lips, submit arrow and stop button">
 
+## Goal agent
+
+After [local model setup](agent.md), use `paraglide agent` to type or `paraglide wake --agent` to speak. Say **“Hey Glide, stay with me”** to give follow-ups without repeating the name. A correction can replace a pending draft. No spoken phrase approves an app change.
+
+| Say or type | What happens |
+| --- | --- |
+| Make a packing list for two days in Goa and save it as a note | Preview and create a private text file |
+| Actually, include only three things | Revise the last draft and leave the saved file alone |
+| Save it as a note | Make a separate copy of the current draft |
+| Open Mousepad and write a one-sentence welcome message for the design team | Review the launch if needed, then review the text |
+| What time does the train arrive in Trip Desk? | Read the named window if the details are accessible |
+| What about the departure time? | Ask a follow-up using the same window |
+| Put that in the message in Draft editor | Review an exact copy of the last answer in the named field |
+| Cancel the task | Interrupt the current step and drop the pending review |
+
+The app names in these examples must correspond to open windows or an installed launcher. **Trip Desk** and **Draft editor** are example windows from the test suite.
+
 ## Silent input
 
 With [the optional reader](silent-input.md) installed, click the lips or press **Ctrl+L** in the editor. `paraglide lips` also works with an open session. To preselect a device at launch, use `paraglide lips --camera /dev/video2`. The camera stays off until **Start camera**. **Esc** closes the panel. The microphone stays off.
@@ -202,6 +219,7 @@ Run `./bin/setup-wake` once. Run `./bin/paraglide doctor --check-wake` to load t
 | --- | --- |
 | “Hey Glide, draw a clock” | Run one instruction and return to standby |
 | “Hey Glide” or “Hey Glide, turn on” | Wait for **Listening**, then begin one instruction within eight seconds |
+| “Hey Glide, stay with me” | With `--agent`, accept follow-ups until 30 seconds of silence, a review decision, cancellation or standby |
 | “Hey Glide, go to sleep” | Cancel the turn. Keep the mic open for the next wake phrase. The computer stays on |
 | “Hey Glide, read my lips” | Stop the microphone and open the silent panel. You still choose when to start the camera |
 | “Hey Glide, mute the microphone” or “Hey Glide, stop listening” | Stop capture. Relaunch voice wake manually to use it again |
@@ -212,7 +230,7 @@ Use `./bin/paraglide mute` to stop capture even when speech recognition fails. I
 
 To wake inside another workspace, start it with `--standby`, for example `./bin/paraglide control --standby -- mousepad`. In an open document, say **“Hey Glide”**, wait for **Listening**, then say **“Type hello from London”**. Check the proposed text and approve it. Start another turn to say **“Press Control S”**. The private desktop understands transcriptions such as `Ctrl-S` and `Ctrl+S`. Check the window and shortcut before approving the save.
 
-Voice wake requires a review for app changes. It can't be combined with `--listen`, `--hands-free` or the older `listen --wake Glide` mode. That older option transcribes every turn before filtering text and allows an unprefixed stop. Standby requires the wake phrase for each new turn, including a spoken stop. You can always use the stop square.
+Voice wake requires a review for app changes. It can't be combined with `--listen`, `--hands-free` or the older `listen --wake Glide` mode. That older option transcribes every turn before filtering text and allows an unprefixed stop. In standby, include the phrase for each new turn, including a spoken stop. An active agent conversation accepts unprefixed instructions. You can always use the stop square.
 
 #### Optional launcher and login
 
@@ -235,13 +253,14 @@ The installer fetches the English GigaSpeech 3.3M model from [k2-fsa](https://gi
 
 | Option | Default | Effect |
 | --- | --- | --- |
+| `--agent` | off | Use the local model to work towards a goal. Enable conversation mode with “Hey Glide, stay with me” during voice wake |
 | `--speech-model` | `base.en` | Use a cached model name or local directory |
-| `--vocabulary` | empty | Provide up to 240 characters of spelling hints, e.g. `--vocabulary "Aster, Wayland"` |
+| `--vocabulary` | common app names in agent mode, otherwise empty | Provide up to 240 characters of spelling hints, e.g. `--vocabulary "Aster, Wayland"` |
 | `--language` | `en` | Whisper language code. Use `--language ''` for detection with multilingual models |
 | `--device` | `cpu` | Use `cuda` only with a compatible GPU and libraries |
 | `--threads` | `2` | Speech CPU threads, from 1 to 8 |
 | `--beam` | `3` | Decoder beam size, from 1 to 8 |
-| `--pause` | `288`, control `448`, video `1472` | Milliseconds of silence to finish a phrase. Raise it if a sentence splits early |
+| `--pause` | `288`, control `448`, agent `704`, video `1472` | Milliseconds of silence to finish a phrase. Raise it if a sentence splits early |
 | `--model` | off | Enable a trusted loopback Ollama model for indirect requests |
 | `--local` | off | Start a temporary Ollama server for one installed model |
 | `--model-device` | `auto` | For `--local`, use automatic GPU selection or restrict it to `cpu` |

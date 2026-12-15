@@ -1,3 +1,3 @@
-"""ParaGlide, an on-screen co-pilot for Linux."""
+"""ParaGlide, a voice and text agent for Linux."""
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"

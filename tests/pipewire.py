@@ -73,7 +73,8 @@ def silent_mounts(clip, existing=()):
     return argv
 
 
-def isolated(wav, model, venv, *, wake=None, frames=None, human=None, silent_clip=None, editor=False):
+def isolated(wav, model, venv, *, wake=None, frames=None, human=None, silent_clip=None, editor=False,
+             agent=None, cuda=False):
     if not shutil.which("bwrap"):
         raise SystemExit("This check needs bubblewrap with user namespaces enabled.")
     with tempfile.TemporaryDirectory(prefix="paraglide-audio-") as folder:
@@ -93,6 +94,17 @@ def isolated(wav, model, venv, *, wake=None, frames=None, human=None, silent_cli
                 "--ro-bind", str(ROOT/"tests"), "/app/tests",
                 "--chdir", "/app"]
         argv += audio_mounts(wav, model, venv)
+        if agent:
+            from agent_voice import mounts
+            argv += mounts(etc, agent, cuda)
+            if frames:
+                frames.mkdir(mode=0o700)
+                argv += ["--bind", str(frames.resolve()), "/frames"]
+            argv += [PY, "tests/headless.py", "--wayland", PY, "tests/agent_voice.py"]
+            if cuda:
+                argv += ["--cuda"]
+            subprocess.run(argv, check=True, timeout=395)
+            return
         if wake:
             argv += wake_mounts(wake)
             if silent_clip:
@@ -275,7 +287,17 @@ def child(switch=False):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--wake"]:
+    if sys.argv[1:2] == ["--agent"]:
+        from argparse import ArgumentParser
+        from replay import voice_files
+        cli = ArgumentParser(description="Test a conversation between two real Linux apps using a virtual microphone.")
+        cli.add_argument("--agent", type=Path, required=True, help="Folder from tests/wake_samples.py --agent")
+        cli.add_argument("frames", type=Path, nargs="?", help="New folder for synthetic screenshots")
+        cli.add_argument("--cuda", action="store_true", help="Expose the NVIDIA GPU and use large-v3-turbo")
+        args = cli.parse_args()
+        isolated(None, *voice_files("large-v3-turbo" if args.cuda else "base.en"),
+                 agent=args.agent, frames=args.frames, cuda=args.cuda)
+    elif sys.argv[1:2] == ["--wake"]:
         from argparse import ArgumentParser
         from replay import voice_files
         cli = ArgumentParser(description=__doc__)
@@ -296,4 +318,4 @@ if __name__ == "__main__":
     elif sys.argv[1:] in (["--child"], ["--child", "--switch"]):
         child("--switch" in sys.argv)
     else:
-        sys.exit("Use tests/pipewire.py --switch, --wake CUES [FRAMES], or tests/replay.py VIDEO --pipewire")
+        sys.exit("Use --switch, --wake CUES [FRAMES], --agent CUES [FRAMES] [--cuda] or tests/replay.py VIDEO --pipewire")

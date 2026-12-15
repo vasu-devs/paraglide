@@ -21,6 +21,8 @@ from .intent import Problem
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MODEL = "qwen3-vl:2b-instruct"
 VISION_STORE = ROOT/".paraglide"/"vision"
+AGENT_MODEL = "qwen3:4b-instruct"
+AGENT_STORE = ROOT/".paraglide"/"agent"
 
 
 def manifest_name(model):
@@ -35,6 +37,7 @@ def locations():
     if os.getenv("OLLAMA_MODELS"):
         yield Path(os.environ["OLLAMA_MODELS"]).expanduser().absolute()
     yield VISION_STORE
+    yield AGENT_STORE
     yield Path.home()/".ollama/models"
 
 
@@ -45,6 +48,8 @@ def prepare(model, dest, stores=None):
         if (store/name).is_file():
             break
     else:
+        if model == AGENT_MODEL:
+            raise Problem("Install the local agent with bin/setup-model --agent first.")
         raise Problem(f"Install {model} first. See README.md for local models.")
     source = store/name
     try:

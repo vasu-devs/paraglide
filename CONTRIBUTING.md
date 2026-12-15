@@ -44,6 +44,46 @@ Add `--frames /tmp/new-test-folder` to save screenshots of the synthetic form to
 
 Add `--silent-clip /path/to/phrase.mp4` to exercise the installed lip reader on a short, single-speaker test video. The isolated session sees a read-only copy of the input path and the reader's runtime. A file supplies the camera frames. The harness never binds a camera. Use a clear phrase that produces at least two readings so the test can switch between them.
 
+## Goal agent
+
+Install Ollama and the [agent model](docs/agent.md) for the optional live tests. Both checks use a fresh home and a private display. The first uses two separate GTK processes and changes one of the fields while a proposal is pending. The second uses a disconnected WebKit page with form submission blocked. Generated prose can vary across backends. Inspect the actual result before changing an assertion.
+
+~~~sh
+./bin/setup-model --agent
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/agent_live.py
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/agent_web.py
+~~~
+
+For the combined test, use the [Piper environment](#voice-wake) below, bubblewrap, the private PipeWire prerequisites, Mousepad, GNOME Text Editor, Sway and grim. The accelerated run uses the installed CUDA speech libraries and cached `large-v3-turbo`. It binds NVIDIA compute devices into the test namespace. No physical audio, camera, desktop socket, internet connection or user documents are available there. All input is synthetic. The test activates the real GTK approval button programmatically.
+
+~~~sh
+"$work/tts/bin/python" -I tests/wake_samples.py /path/to/en_US-lessac-medium.onnx "$work/agent" --agent
+/usr/bin/python3 tests/pipewire.py --agent "$work/agent" "$work/agent-frames" --cuda
+/usr/bin/python3 -I tests/hyprland.py --render-node /dev/dri/renderD128 --nvidia /dev/nvidia0 \
+  --agent-cues "$work/agent" --agent-cuda --frames "$work/agent-hyprland"
+~~~
+
+The latter command runs the [nested Hyprland](#nested-hyprland) checks at 100% and the agent at 125%. Adjust the GPU nodes for your machine. Omitting `--cuda` or `--agent-cuda` selects CPU speech with `base.en`, which can mishear the app names. The test passes only when the actual speech, draft, revision, field value, file, cancellation, timeout and mute checks all succeed.
+
+For the standalone agent wake benchmark, run `.venv-voice/bin/python -I tests/wake_eval.py --agent --device cuda --model large-v3-turbo --details "$work"/fresh/*` after generating the 24-speaker sample below. No actions are executed by this benchmark.
+
+For longer requests, repeat the [24-speaker generation loop](#voice-wake) with `--agent` in place of `--challenge` and a new folder `"$work/goals"` in place of `"$work/fresh"`. Then run the following.
+
+~~~sh
+.venv-voice/bin/python -I tests/wake_eval.py --agent --goals --device cuda \
+  --model large-v3-turbo --details "$work"/goals/*
+~~~
+
+The four scenarios per speaker cover a single request, a correction, a checklist and a retraction. Each starts from standby. The test inserts 1.5 seconds of silence between utterances. It checks the exact ordered listen events and transcript words after normalising case, punctuation and numbers. A missing or extra turn fails the entire scenario. This measures recognition only. Use the real app checks above to test actions.
+
+To test a silent reading as part of a drafting goal, install the [optional lip reader](docs/silent-input.md) and supply a short, single-speaker clip with at least two readings.
+
+~~~sh
+/usr/bin/python3 tests/headless.py /usr/bin/python3 tests/lips.py --agent --clip /path/to/phrase.mp4
+~~~
+
+The harness uses a typed prefix and inserts the real reading, submits it, checks the proposed message and activates **Allow once**. It verifies the text in a second GTK process. The camera checks use frames from the file. This exercises the handoff and cannot measure how accurately the model read the speaker.
+
 ## Voice wake
 
 The keyword checks use the real speech worker. Make a fresh set of synthetic test phrases with [Piper](https://huggingface.co/rhasspy/piper-voices/tree/58a8b9408e89ae616f72cdef2df05ebce43aa58d/en) and a local `en_US-lessac-medium.onnx` with its matching `.onnx.json`. Read the voice's model card before downloading it. The generator uses its own environment. No app launches, microphone capture or playback occur when generating or scoring files.

@@ -115,6 +115,20 @@ class WakeScoring(unittest.TestCase):
         self.assertEqual((negative["false_clips"], negative["false_activations"]), (1, 2))
         self.assertEqual(challenge_counts(None, 1, [])["false_clips"], 0)
 
+    def test_full_spoken_goals_require_each_turn_in_order(self):
+        if __package__:
+            from .wake_eval import normalized, goal_events
+        else:
+            from wake_eval import normalized, goal_events
+        events = [{"event": "listening"}, {"event": "conversation"}, {"event": "start"},
+                  {"event": "transcript", "text": "Write a one-sentence reply."}]
+        target = ["conversation", normalized("write a 1 sentence reply")]
+        self.assertEqual(goal_events(events), target)
+        self.assertNotEqual(goal_events(events[2:]), target)
+        self.assertNotEqual(goal_events(events + [{"event": "awake"}]), target)
+        self.assertNotEqual(goal_events(events + [events[-1]]), target)
+        self.assertNotEqual(normalized("Don't save it."), normalized("Save it."))
+
 
 class GateTests(unittest.TestCase):
     """The real VAD boundary logic with a controlled sequence of keyword hits."""
@@ -191,6 +205,62 @@ class GateTests(unittest.TestCase):
         self.assertEqual(event["recorded_at"], awake["recorded_at"])
         self.assertEqual(self.decode.call_count, 2)
         self.assertEqual(self.events[-1][0], "standby")
+
+    def test_conversation_requires_explicit_opt_in_and_expires(self):
+        self.decode.return_value = ("Hey Glide, stay with me.", 5)
+        self.speak("wake")
+        self.assertFalse(self.wake.conversation)
+        self.assertEqual(self.events[-1][0], "standby")
+        self.wake.args.conversation = True
+        self.speak("wake")
+        self.assertEqual(self.events[-1][0], "conversation")
+        self.send(550, .01)
+        self.decode.return_value = ("Draft a thank you note.", 5)
+        self.speak()
+        first = self.events[-1][1]["recorded_at"]
+        self.send(500, .01)
+        self.decode.return_value = ("Actually, make it short.", 5)
+        self.speak()
+        self.assertTrue(self.wake.conversation)
+        self.assertGreater(self.events[-1][1]["recorded_at"], first)
+        self.send(945, .01)
+        self.assertEqual(self.events[-1][0], "standby")
+        self.assertFalse(self.wake.conversation)
+        self.speak()
+        self.assertEqual(self.decode.call_count, 4)
+
+    def test_sleep_cancel_mute_and_capture_error_end_conversation(self):
+        self.wake.args.conversation = True
+        for stop in ("Cancel the task.", "Go to sleep.", "Mute the microphone.", "Read my lips.", ""):
+            self.decode.return_value = ("Hey Glide, keep listening.", 1)
+            self.speak("wake")
+            self.assertTrue(self.wake.conversation)
+            self.decode.return_value = (stop, 1)
+            self.speak()
+            self.assertEqual(self.events[-1][0], "standby")
+            self.assertFalse(self.wake.conversation)
+        self.decode.return_value = ("Hey Glide, stay with me.", 5)
+        self.speak("wake")
+        self.assertTrue(self.wake.conversation)
+        self.wake.feed(self.wake.last+5, self.zero, .1, 1000)
+        self.assertFalse(self.wake.conversation)
+
+    def test_second_decode_can_only_mute_after_a_verified_name(self):
+        self.wake.args.conversation = True
+        self.decode.side_effect = [("Hey Guide, meet the microphone.", 2)]
+        self.speak("wake")
+        self.assertEqual(self.events[-1][0], "standby")
+        self.assertEqual(self.decode.call_count, 1)
+        for retry, result in (("Hey Glide, mute the microphone.", "mute the microphone."),
+                              ("Hey Glide, turn on.", "meet the microphone."),
+                              ("Hey Glide, create a note.", "meet the microphone."),
+                              ("Mute the microphone.", "meet the microphone.")):
+            self.events.clear()
+            self.decode.side_effect = [("Hey Glide, meet the microphone.", 1), (retry, 3)]
+            self.speak("wake")
+            event, = [value for name, value in self.events if name == "transcript"]
+            self.assertEqual((event["text"], event["elapsed_ms"]), (result, 4))
+            self.assertEqual(self.events[-1][0], "standby")
 
     def test_timeout_gap_and_rejected_trigger_never_authorize_the_next_turn(self):
         for reset in ("timeout", "gap", "rejected"):
