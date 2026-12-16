@@ -73,8 +73,21 @@ def silent_mounts(clip, existing=()):
     return argv
 
 
+def private_display():
+    # Xvfb uses Mesa on this disposable display, even on hybrid GPU systems.
+    args = ["--perms", "01777", "--dir", "/tmp/.X11-unix", "--dir", "/var/lib/xkb"]
+    vendors = Path("/usr/share/glvnd/egl_vendor.d")
+    mesa = vendors/"50_mesa.json"
+    if mesa.is_file():
+        args += ["--tmpfs", str(vendors), "--ro-bind", str(mesa), str(mesa)]
+    local = ROOT/".paraglide/control"
+    if local.is_dir():
+        args += ["--ro-bind", str(local.resolve()), "/app/.paraglide/control"]
+    return args
+
+
 def isolated(wav, model, venv, *, wake=None, frames=None, human=None, silent_clip=None, editor=False,
-             agent=None, cuda=False):
+             agent=None, cuda=False, browser=False, launch=False):
     if not shutil.which("bwrap"):
         raise SystemExit("This check needs bubblewrap with user namespaces enabled.")
     with tempfile.TemporaryDirectory(prefix="paraglide-audio-") as folder:
@@ -96,11 +109,23 @@ def isolated(wav, model, venv, *, wake=None, frames=None, human=None, silent_cli
         argv += audio_mounts(wav, model, venv)
         if agent:
             from agent_voice import mounts
-            argv += mounts(etc, agent, cuda)
+            argv += mounts(etc, agent, cuda, browser=browser, launch=launch)
+            if browser:
+                argv += private_display()
+                # Do not start a keyring, a portal or other desktop services
+                # for this throwaway browser. Keep its normal sandbox intact.
+                services = "/usr/share/dbus-1/services"
+                bridge = services + "/org.a11y.Bus.service"
+                argv += ["--dir", "/dev/shm", "--tmpfs", services, "--ro-bind", bridge, bridge]
+                if Path("/opt/brave-bin").is_dir():
+                    argv += ["--ro-bind", "/opt/brave-bin", "/opt/brave-bin"]
             if frames:
                 frames.mkdir(mode=0o700)
                 argv += ["--bind", str(frames.resolve()), "/frames"]
-            argv += [PY, "tests/headless.py", "--wayland", PY, "tests/agent_voice.py"]
+            test = "tests/agent_browser.py" if browser else "tests/agent_voice.py"
+            argv += [PY, "tests/headless.py", "--wayland", PY, test]
+            if launch:
+                argv += ["--launch"]
             if cuda:
                 argv += ["--cuda"]
             subprocess.run(argv, check=True, timeout=395)
@@ -122,17 +147,8 @@ def isolated(wav, model, venv, *, wake=None, frames=None, human=None, silent_cli
                 argv += ["--bind", str(frames.resolve()), "/frames"]
             argv += ["--ro-bind", str(ROOT/"bin"), "/app/bin"]
             if editor:
-                # The namespace has no GPU devices. Keep Xvfb from probing
-                # hardware-only EGL drivers on hybrid graphics systems.
-                vendors = Path("/usr/share/glvnd/egl_vendor.d")
-                mesa = vendors/"50_mesa.json"
-                if mesa.is_file():
-                    argv += ["--tmpfs", str(vendors), "--ro-bind", str(mesa), str(mesa)]
-                local = ROOT/".paraglide/control"
-                if local.is_dir():
-                    argv += ["--ro-bind", str(local.resolve()), "/app/.paraglide/control"]
-                argv += ["--perms", "01777", "--dir", "/tmp/.X11-unix", "--dir", "/var/lib/xkb",
-                         PY, "tests/headless.py", "--wayland", PY, "tests/wake_live.py", "--editor"]
+                argv += private_display()
+                argv += [PY, "tests/headless.py", "--wayland", PY, "tests/wake_live.py", "--editor"]
             else:
                 argv += [PY, "tests/headless.py", PY, "tests/wake_live.py"]
             subprocess.run(argv, check=True, timeout=230 if silent_clip else 155)
@@ -287,16 +303,20 @@ def child(switch=False):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["--agent"]:
+    if sys.argv[1:2] in (["--agent"], ["--browser"], ["--launch"]):
         from argparse import ArgumentParser
         from replay import voice_files
-        cli = ArgumentParser(description="Test a conversation between two real Linux apps using a virtual microphone.")
-        cli.add_argument("--agent", type=Path, required=True, help="Folder from tests/wake_samples.py --agent")
+        cli = ArgumentParser(description="Test a desktop task using a virtual microphone.")
+        mode = cli.add_mutually_exclusive_group(required=True)
+        mode.add_argument("--agent", type=Path, help="Folder from tests/wake_samples.py --agent")
+        mode.add_argument("--browser", type=Path, help="Folder from tests/wake_samples.py --browser")
+        mode.add_argument("--launch", type=Path, help="Folder from tests/wake_samples.py --launch")
         cli.add_argument("frames", type=Path, nargs="?", help="New folder for synthetic screenshots")
         cli.add_argument("--cuda", action="store_true", help="Expose the NVIDIA GPU and use large-v3-turbo")
         args = cli.parse_args()
         isolated(None, *voice_files("large-v3-turbo" if args.cuda else "base.en"),
-                 agent=args.agent, frames=args.frames, cuda=args.cuda)
+                 agent=args.agent or args.browser or args.launch, frames=args.frames, cuda=args.cuda,
+                 browser=bool(args.browser), launch=bool(args.launch))
     elif sys.argv[1:2] == ["--wake"]:
         from argparse import ArgumentParser
         from replay import voice_files

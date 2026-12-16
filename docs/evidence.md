@@ -17,7 +17,43 @@ The [agent checks](../CONTRIBUTING.md#goal-agent) used Qwen3 4B Instruct on this
 
 Earlier development runs exposed two failure modes. A generated checklist changed “on Monday” to “by Monday”. The extractor now selects whole source passages. A misheard opening word also caused a correction to be missed. The app can recognise editing instructions after a hesitation, but a review can still contain an earlier or incorrect draft. Read it before accepting.
 
+#### Opening windows from the regular agent
+
+Before the launcher change, **“Open Calculator and Text Editor”** opened Calculator after approval, then waited 20 seconds for a change. The list of windows still contained only Calculator. A separate question about the agent's capabilities elicited general advice about using a terminal.
+
+The [launch check](../CONTRIBUTING.md#goal-agent) started with no windows in a separate Hyprland session at 125% scale. It used generated speech through a virtual PipeWire input and activated the real GTK approval buttons programmatically. The main desktop, personal apps and physical microphone were outside the test.
+
+- **“What can you actually do for me on my computer?”** received a local answer. An unknown second launcher and a declined first launch both left the desktop empty.
+- **“Can you open Calculator and a text editor and type hello from London?”** opened both GNOME apps after two reviews. A spoken “yes” left the first review pending. A third approval placed the exact reviewed words in the blank editor. A separate accessibility client checked the document.
+- A new Text Editor window received a generated welcome message for the design team. The first document kept its original value and identity. **“Hey Glide, open two new calculator windows”** then produced two additional Calculator windows from standby. The test counted three and checked both drafts again.
+
+<img src="images/launch.png" width="800" alt="Hyprland with Calculator on the left, the unsaved Text Editor draft on the right and the ParaGlide verification message above them">
+
+In a separate offline run with a fresh Brave profile, the agent received the transcripts directly. **“Open up the Brave browser”** and **“Open a new window”** produced two distinct Hyprland window IDs. Brave exposed no controls to this session. **“Open the Brave browser and go to example dot org”** offered the full HTTPS address for review. The browser tab then showed the domain. The test had no network access and could not check page content.
+
+#### Private Brave window
+
+The [browser check](../CONTRIBUTING.md#goal-agent) used a fresh profile, a local page, the Qwen3-VL 2B Instruct model and generated speech through an isolated PipeWire microphone. “Can you see my screen?” reported the private desktop and one editable field. The spoken request “Use the itinerary to fill the destination field with just the city” led to two separate proposals. Saying “yes” left the itinerary hidden. The test activated **Allow once** for the disclosure and again for the paste. A separate accessibility client read **Lisbon** in the field and **Current destination is Lisbon** from the page.
+
+<img src="images/private-browser.png" width="800" alt="ParaGlide verified Lisbon in the private Brave window. The page also displayed the new destination.">
+
+A later request to replace the populated field with Madrid left Lisbon intact. The next field redirected focus when selected. The approved paste stopped before Madrid reached the clipboard.
+
+The browser test had no network or keyring service. In a separate run with a fresh keyring, the browser opened a password dialog. The access check reported protected fields and the agent stopped before proposing an action. These checks say nothing about existing tabs, signed-in sites or arbitrary desktop control.
+
 #### Speech in agent mode
+
+In continuous listening mode (`listen --agent`), a virtual PipeWire microphone played “Can you hear my voice?” followed by “Hey Glide, open Calculator.” Whisper returned “HeyGlide” as one word. Initially the old mic reply remained visible and no launch review appeared. Replaying the same audio after the change produced the Calculator review. A single utterance of “Can you hear me? Open Text Editor.” then produced the editor review. The test activated each GTK approval button and independently verified [both windows on isolated Hyprland](images/continuous.png). This used generated speech and did not test a physical microphone.
+
+In separate CPU and CUDA runs, `paraglide talk` opened a conversation. The agent answered “Can you hear my voice?” locally and drew a clock on the next request without another wake phrase. “Go back to sleep” returned it to standby. The CUDA run also opened a conversation with “Hey Glide, stay with me”. Both runs used synthetic speech through a private PipeWire input with the language model disconnected. Physical microphone sensitivity remains untested by this check.
+
+The GTK **Talk** button opened a conversation in the two-editor test. The button was absent during review. A second wake attempt repeated “Hey Glide, stay with me” twice in one utterance. It opened one conversation and accepted a separate instruction to use the two editors.
+
+On the private microphone, a manual start during background speech showed **Pause…**. Continuous speech for three seconds let the request expire without opening a conversation. When the prior speaker finished sooner, **Listening** appeared after the pause and the agent answered a new mic check. In a separate run, `paraglide voice-status` distinguished a missed initial keyword from a rejected “Hey Guide” without returning any words from the recording.
+
+In a 51-clip CUDA replay using three synthetic voices, rapid repeats of “Hey Glide, stay with me” opened one conversation in all six trials. Previously, five went to the task handler. All 21 negative clips in this small set stayed inactive. A short pause after unrelated speech could still hide the name. After counting to five, two of three attempts worked with a 320 ms gap and all three worked with an 850 ms gap. After a shorter introduction, all three attempts with a 350 ms gap failed.
+
+In nine paced CUDA replays of three short synthetic utterances, the median delay from the final detected speech frame to the wake or transcript event was 705 ms with a 704 ms pause. This excludes model startup and the time to plan, approve or execute a task. It does not measure the response time on a physical microphone.
 
 The [agent replay](../CONTRIBUTING.md#goal-agent) scored the words and listening events before any actions. The tests used the default English wake phrase, a 704 ms pause and `large-v3-turbo` on CUDA. These synthetic samples were available during development. They can't predict accuracy on a personal microphone.
 

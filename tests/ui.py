@@ -10,6 +10,7 @@ import cairo
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from paraglide import paint
 from paraglide.cli import parse_args
 from paraglide.ui import GLib, Overlay
 
@@ -60,6 +61,21 @@ def capture(name):
     print("GTK frame", name, w, h, s.caption(), flush=True)
 
 
+def check_wrapped_reply():
+    text = ("Only the private desktop. I found 20 clickable controls and 1 editable field. "
+            "Vision is on for one active window. Say “Show controls” to see available targets.")
+    for width in (400, 560, 608, 720):
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 800, 230)
+        cr = cairo.Context(surface)
+        paint.bubble(cr, text, 400, 10, width, "#FFFFFF", "#10242B")
+        surface.flush()
+        pixels = memoryview(surface.get_data()).cast("I")
+        xs = [i % 800 for i, pixel in enumerate(pixels) if pixel & 0xffffff == 0xffffff]
+        assert xs and abs(min(xs)+max(xs)-800) <= 10, (width, min(xs), max(xs))
+    print("PASS  Wrapped reply stayed centred at four widths", flush=True)
+
+
+check_wrapped_reply()
 fixture = subprocess.Popen([sys.executable, str(ROOT / "tests/window.py")], stdout=subprocess.PIPE)
 try:
     assert fixture.stdout.readline().strip() == b"mapped"
@@ -68,6 +84,9 @@ try:
     assert not win.region.contains_point(win.w//2, win.h//2)
     assert win.region.contains_point(win.w//2 + 40, 86)
     capture("ask")
+    entered("Can you see my screen?")
+    wait(lambda: not s.worker)
+    assert "protected fields" in s.scene.state.text and not s.review
     entered("Can you hear me?")
     assert not win.entry.is_visible() and s.scene.state.text.startswith("Yes")
     capture("hear")

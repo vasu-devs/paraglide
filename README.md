@@ -53,7 +53,11 @@ For open-ended work, install [Ollama](https://ollama.com/) and curl. Voice also 
 
 Open **ParaGlide** to type with the mic off. For voice, unmute the selected input in Linux and open **ParaGlide Wake**. Wait for the **“Hey Glide”** badge. Say **“Hey Glide, create a note with three ways to stay organized.”** Look in `~/Documents/ParaGlide`. An explicit request for a new note can create a private text file after a brief preview, without a click.
 
-For a conversation, say **“Hey Glide, stay with me.”** Wait for **Listening**. With the [sample launch notes](docs/agent.md#work-across-apps) in Mousepad and a blank document open in GNOME Text Editor, try **“Use the launch notes in Mousepad to write a one-sentence reminder in Text Editor.”** During review, say **“Actually, make it about the date and the city only.”** Click **Allow once** to apply the revised text. The agent reads the field back and reports what it verified. The editor controls saving.
+For a conversation, say **“Hey Glide, stay with me.”** You can also click **Talk** beside the badge or run `paraglide talk` while ParaGlide Wake is active. Wait for **Listening**. Try **“Can you hear my voice?”** and then **“Which apps can you open?”** You can leave out the wake phrase for follow-ups. If the badge stays on **“Hey Glide”**, run `paraglide voice-status` to check the current mode and recent wake misses without opening the microphone.
+
+With GNOME Calculator and GNOME Text Editor installed and closed, say **“Open Calculator and a text editor and type hello from London.”** Review each launch, then the exact text. ParaGlide checks the new editor window before typing and reads the result back. The document stays unsaved. See [opening apps by voice](docs/agent.md#open-apps-by-voice) for new windows, app names and what happens when a window is inaccessible.
+
+With the [sample launch notes](docs/agent.md#work-across-apps) in Mousepad and a blank document open in GNOME Text Editor, try **“Use the launch notes in Mousepad to write a one-sentence reminder in Text Editor.”** During review, say **“Actually, make it about the date and the city only.”** Click **Allow once** to apply the revised text. The agent reads the field back and reports what it verified. The editor controls saving.
 
 Standby keeps the mic open. Anyone nearby can speak during the conversation. After 30 seconds of silence, the wake phrase is required again. Click the canopy or run `./bin/paraglide mute` to close the microphone. No login service is enabled by these commands.
 
@@ -117,6 +121,8 @@ For names Whisper often mishears, try `./bin/paraglide listen --vocabulary "Aste
 
 ## Work in an app
 
+Ask **“Can you see my screen?”** to check what the selected window exposes. ParaGlide counts clickable controls and editable fields and reports the model’s vision setting. This check reads accessibility data locally and takes no screenshot. The regular Wake launcher uses accessibility with model vision off.
+
 1. Focus an accessible application and ask **Show controls**. To choose a window by name, use **List windows**, then **Use** followed by the window title.
 2. Try **Circle Subject**, **Set Subject to "Flight plan"**, then **Read Subject**. Control numbers from **Show controls** work too, as in **Click number 7**.
 3. Review any proposed change. **Allow once** applies only the displayed step. A transcript saying “yes” cannot approve it.
@@ -128,6 +134,8 @@ ParaGlide uses [AT-SPI](https://gnome.pages.gitlab.gnome.org/at-spi2-core/libats
 In a simple rich-text draft, try **Underline every instance of Orbit in the email** or **Give every paragraph a different font and size**. The [web guide](docs/commands.md#dedicated-web-window) explains the supported fields and formatting checks.
 
 ### Control an entire app
+
+**Brave and Chromium.** Choose the browser in **ParaGlide Control** to work in a separate profile. The new browser can expose labelled buttons and empty text inputs. ParaGlide checks a proposed paste against the field and reads it back. Existing tabs on your desktop stay separate. See [browser limits and voice settings](docs/commands.md#private-browser).
 
 For drawing surfaces, shortcuts or controls without labels, start an X11-compatible app inside ParaGlide's private desktop. You can click, drag, scroll or type directly in the viewer and take over between commands. Its virtual input stays inside that display.
 

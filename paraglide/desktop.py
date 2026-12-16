@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -14,7 +15,7 @@ import gi
 gi.require_version("Atspi", "2.0")
 from gi.repository import Atspi as A, GLib
 
-from .controls import PRIVATE, Control, Rect, Snapshot, Target, norm, short
+from .controls import PRIVATE, SENSITIVE, Control, Rect, Snapshot, Target, norm, short
 from .intent import Command, Problem
 
 S = A.StateType
@@ -22,20 +23,32 @@ BUDGET = 600
 CONTROL_LIMIT = 160
 
 
-def hypr_window():
-    """Read the active window's geometry. A non-Hyprland session needs no IPC."""
+def _hypr_query(query):
+    """Read-only compositor metadata. A non-Hyprland session needs no IPC."""
     if not (os.getenv("WAYLAND_DISPLAY") and os.getenv("HYPRLAND_INSTANCE_SIGNATURE")
             and shutil.which("hyprctl")):
-        return {}
+        return None
     try:
-        result = subprocess.run(["hyprctl", "-j", "activewindow"], capture_output=True,
+        result = subprocess.run(["hyprctl", "-j", query], capture_output=True,
                                 check=True, timeout=.6)
-        data = json.loads(result.stdout)
-        if isinstance(data, dict) and data.get("pid"):
-            return data
+        return json.loads(result.stdout)
     except (ValueError, OSError, subprocess.SubprocessError):
-        pass
-    return {}
+        return None
+
+
+def hypr_window():
+    data = _hypr_query("activewindow")
+    return data if isinstance(data, dict) and data.get("pid") else {}
+
+
+def hypr_clients():
+    """Distinguish a mapped window from an editable one. Discard all titles."""
+    data = _hypr_query("clients")
+    if not isinstance(data, list):
+        return set()
+    return {(c["pid"], c["address"], c["class"]) for c in data
+            if isinstance(c, dict) and c.get("mapped") and not c.get("hidden")
+            and c.get("pid") and c.get("address") and c.get("class")}
 
 
 def x11_bounds(target):
@@ -82,8 +95,10 @@ def _rect(node, coord=A.CoordType.SCREEN):
     return None
 
 
-def _children(node, limit=200):
-    for i in range(min(max(node.get_child_count(), 0), limit)):
+def _children(node, limit=200, *, count=None):
+    if count is None:
+        count = node.get_child_count()
+    for i in range(min(max(count, 0), limit)):
         with suppress(GLib.Error):
             child = node.get_child_at_index(i)
             if child:
@@ -122,7 +137,35 @@ def _name(node):
     return short(name, 256)
 
 
-def _entry(node, role, states, rect, name, number):
+def chromium_tab(name, title):
+    """Ignore Brave's fluctuating memory counter only on the matching window title."""
+    match = re.fullmatch(r"(.+) - Memory usage - \d+(?:\.\d+)? [KMGT]?B", name)
+    if match and title in {match[1]+" - "+app for app in ("Brave", "Chromium", "Google Chrome")}:
+        return match[1]
+    return name
+
+
+def browser_entry(node, states, name, rect):
+    """Chromium exposes plain DOM inputs as Text without EditableText."""
+    if (not name or not rect or PRIVATE.search(name) or SENSITIVE.search(name)
+            or not {S.EDITABLE, S.FOCUSABLE, S.SINGLE_LINE, S.SHOWING}.issubset(states)
+            or S.READ_ONLY in states or node.get_character_count() != 0):
+        return False
+    attrs = node.get_attributes()
+    if attrs.get("tag") != "input" or attrs.get("text-input-type") not in {"text", "search"}:
+        return False
+    if PRIVATE.search(" ".join(attrs.get(k, "") for k in ("id", "name", "autocomplete")).replace("-", " ")):
+        return False
+    for _ in range(20):
+        node = node.get_parent()
+        if not node:
+            return False
+        if node.get_role() == A.Role.DOCUMENT_WEB:
+            return True
+    return False
+
+
+def _entry(node, role, states, rect, name, number, count, private_browser):
     enabled = S.ENABLED in states or S.SENSITIVE in states
     interfaces = node.get_interfaces() or ()
     editable = S.EDITABLE in states and S.READ_ONLY not in states and "EditableText" in interfaces
@@ -134,6 +177,10 @@ def _entry(node, role, states, rect, name, number):
         ops.append("click")
     if enabled and editable:
         ops.extend(("fill", "append"))
+    paste = (private_browser and enabled and role == "entry" and "Text" in interfaces
+             and "EditableText" not in interfaces and browser_entry(node, states, name, rect))
+    if paste:
+        ops.append("fill")
     if enabled and "Value" in interfaces and role in {"slider", "spin button", "scroll bar"}:
         ops.append("set")
         if role == "scroll bar" and S.HORIZONTAL not in states:
@@ -142,7 +189,7 @@ def _entry(node, role, states, rect, name, number):
         return None
     # A container's text can echo descendants that have their own
     # redaction rules. Prefer leaf text and the actual editable field.
-    value = _text(node) if not node.get_child_count() or editable else ""
+    value = _text(node) if not count or editable else ""
     if not name and not value and not ops:
         return None
     if "Value" in interfaces and role in {"slider", "spin button", "scroll bar", "progress bar"}:
@@ -157,7 +204,7 @@ def _entry(node, role, states, rect, name, number):
     if not enabled:
         state = "disabled"
     return Control(number, node.path, name, role, tuple(ops), rect, value,
-                   S.FOCUSED in states, state, action, node)
+                   S.FOCUSED in states, state, action, node, private_paste=paste)
 
 
 class Desktop:
@@ -256,13 +303,14 @@ class Desktop:
                 and "at" in current and "size" in current)
         if hypr:
             bounds = Rect(*current["at"], *current["size"])
-        gtk4 = False
+        gtk4 = private_browser = False
         with suppress(GLib.Error, AttributeError):
             # AT-SPI exposes toolkit metadata on the application object.
             # GTK's top-level window can return None for both attributes.
             app = root.get_application()
-            gtk4 = (app.get_toolkit_name().lower() == "gtk"
-                    and app.get_toolkit_version().startswith("4."))
+            toolkit = app.get_toolkit_name().lower()
+            gtk4 = toolkit == "gtk" and app.get_toolkit_version().startswith("4.")
+            private_browser = self.private and toolkit == "chromium"
         if gtk4 and not hypr:
             # GTK 4 reports (0, 0) for screen-space coordinates. Mapping the
             # window-local rectangles requires a trustworthy client origin.
@@ -270,9 +318,10 @@ class Desktop:
         relative = hypr or gtk4
         origin = _rect(root, A.CoordType.WINDOW) if gtk4 and bounds else None
         result = Snapshot(target, [], bounds)
-        if root.get_child_count() > BUDGET:
+        count = root.get_child_count()
+        if count > BUDGET:
             result.truncated = True
-        queue = deque(_children(root, BUDGET))
+        queue = deque(_children(root, BUDGET, count=count))
         visited = set()
         deadline = time.monotonic() + 3.5
         while queue and len(visited) < BUDGET and len(result.controls) < CONTROL_LIMIT:
@@ -287,7 +336,6 @@ class Desktop:
                 st = _states(node)
                 if S.DEFUNCT in st:
                     continue
-                role = node.get_role_name() or ""
                 if node.get_role() in {A.Role.PASSWORD_TEXT, A.Role.TERMINAL}:
                     result.protected = True
                     continue
@@ -300,7 +348,7 @@ class Desktop:
                 if count > remaining:
                     result.truncated = True
                 if count and remaining > 0:
-                    queue.extend(_children(node, remaining))
+                    queue.extend(_children(node, remaining, count=count))
                 # Browser toolkits bridge processes through invisible
                 # wrappers. Traverse them, but expose only visible controls.
                 if S.VISIBLE not in st or (S.SHOWING not in st and S.FOCUSED not in st):
@@ -318,7 +366,10 @@ class Desktop:
                     r = r.intersect(bounds)
                     if not r:
                         continue
-                item = _entry(node, role, st, r, name, len(result.controls)+1)
+                role = node.get_role_name() or ""
+                if private_browser and role == "page tab" and S.SELECTED in st:
+                    name = chromium_tab(name, target.title)
+                item = _entry(node, role, st, r, name, len(result.controls)+1, count, private_browser)
                 if item:
                     result.controls.append(item)
             except GLib.Error:
@@ -327,6 +378,29 @@ class Desktop:
         if queue:
             result.truncated = True
         return result
+
+    def focus_empty_entry(self, item):
+        if not self.private or not item.private_paste or item.value:
+            raise Problem("This field isn't available for private input.")
+        if not item.focused and not item.ref.grab_focus():
+            raise Problem("Couldn't focus the private browser field.")
+
+    def check_entry(self, item, expected=""):
+        """Wait for the guest clipboard once. Never send a second paste."""
+        deadline = time.monotonic() + (3 if expected else 0)
+        while self.private and item.private_paste:
+            self.sync()
+            item.ref.clear_cache()
+            st = _states(item.ref)
+            if S.FOCUSED not in st or S.EDITABLE not in st or S.DEFUNCT in st or S.READ_ONLY in st:
+                break
+            value = _text(item.ref)
+            if value == expected:
+                return
+            if value or time.monotonic() >= deadline:
+                break
+            time.sleep(.04)
+        raise Problem("I couldn't verify the browser field. Check the private window before retrying.")
 
     def perform(self, command: Command, control: Control):
         node = control.ref

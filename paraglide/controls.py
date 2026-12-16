@@ -113,6 +113,7 @@ class Control:
     action: str = ""
     ref: object = field(default=None, repr=False, compare=False)
     revision: str = ""
+    private_paste: bool = False
 
     @property
     def label(self) -> str:
@@ -122,7 +123,8 @@ class Control:
     def fingerprint(self) -> tuple:
         # A new object at the old position, a renamed button, or text edited
         # during a review must invalidate the proposed operation.
-        return self.path, self.name, self.role, self.ops, self.value, self.state, self.action, self.revision
+        return (self.path, self.name, self.role, self.ops, self.value, self.state, self.action,
+                self.revision, self.private_paste)
 
 
 @dataclass
@@ -192,6 +194,9 @@ def supports(node: Control, op: str) -> bool:
 def validate_action(cmd: Command, control: Control) -> Command:
     if not supports(control, cmd.op):
         raise Problem(f"{control.label} doesn't support that action.")
+    if control.private_paste and (cmd.op != "fill" or control.value or not cmd.text.strip()
+                                  or not cmd.text.isprintable() or len(cmd.text) > 600):
+        raise Problem("Use an empty browser field and up to 600 visible characters on one line.")
     if cmd.op == "format":
         phrase = cmd.arg in ("underline", "bold", "italic")
         if (cmd.arg not in FORMATS or (phrase and not cmd.text.strip()) or (not phrase and cmd.text)
@@ -213,7 +218,7 @@ def validate_action(cmd: Command, control: Control) -> Command:
 
 
 def needs_review(cmd: Command, control: Control, source: str, hands_free: bool = False) -> bool:
-    if source in {"model", "lips"} or (source == "speech" and not hands_free):
+    if control.private_paste or source in {"model", "lips"} or (source == "speech" and not hands_free):
         return True
     if cmd.op == "key" and control.role == "page key" and control.name in {"left", "up", "right", "down"}:
         return False
@@ -235,6 +240,8 @@ def needs_review(cmd: Command, control: Control, source: str, hands_free: bool =
 
 
 def review_text(cmd: Command, item: Control, title: str) -> str:
+    if item.private_paste:
+        return f"Paste into empty “{item.label}” in {title} using the private clipboard?\n\n{cmd.text}"
     if cmd.op == "format":
         phrase = f" every occurrence of “{cmd.text}”" if cmd.text else ""
         return f"{FORMATS[cmd.arg]}{phrase} in “{item.label}”?\n{title}"

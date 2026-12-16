@@ -12,10 +12,10 @@ import re
 import select
 import sys
 import time
+from collections import Counter
 from dataclasses import asdict
-from urllib.parse import urlsplit
 
-from .controls import (NotFound, Rect, Target, control_number, needs_review, norm, review_text,
+from .controls import (PRIVATE, NotFound, Rect, Target, control_number, needs_review, norm, review_text,
                        short, validate_action)
 from .intent import Command, Problem
 from .planner import Planner
@@ -33,33 +33,6 @@ def review(message):
     emit("review", text=message)
     if not select.select([sys.stdin], [], [], 45)[0] or sys.stdin.readline().strip() != "approve":
         raise Problem("Skipped. The approval expired or was declined.")
-
-
-def installed_apps(name):
-    from gi.repository import Gio
-    return [a for a in Gio.AppInfo.get_all() if a.should_show()
-            and norm(name) in (norm(a.get_display_name()), norm(a.get_name()))]
-
-
-def open_app(name, ask):
-    """Open an explicitly named app without giving the model a shell or URL tool."""
-    from gi.repository import Gio
-    if name.startswith(("https://", "http://")):
-        url = urlsplit(name)
-        if not url.hostname or url.username or url.password or any(ord(c) < 33 for c in name):
-            raise Problem("Use a full web address without credentials.")
-        ask("Open this address in your default browser?\n" + name)
-        if not Gio.AppInfo.launch_default_for_uri(name, None):
-            raise Problem("Your browser declined that address.")
-        return "Asked the default browser to open the address."
-    candidates = installed_apps(name)
-    if len(candidates) != 1:
-        raise Problem("Use the app's full launcher name or an https:// address.")
-    app = candidates[0]
-    ask(f"Open {app.get_display_name()}?\n{app.get_id()}")
-    if not app.launch([], None):
-        raise Problem("The desktop declined the launch.")
-    return f"Requested {app.get_display_name()}."
 
 
 def mark_for(item, screen, kind="circle", label=""):
@@ -94,7 +67,73 @@ class Task:
         self.send("target", target=asdict(snapshot.target))
         return snapshot
 
+    def access(self):
+        """Report observed capabilities without changing the selected window or taking a picture."""
+        private = self.opts.get("control")
+        try:
+            snap = self.desktop.observe(self.target)
+        except Problem:
+            if private:
+                return "No accessible window in the private desktop. Only this separate desktop accepts pointer input."
+            if self.opts.get("web"):
+                return "I can't read the separate web window right now."
+            if not self.target and not self.opts.get("pinned"):
+                from .desktop import hypr_window
+                name = hypr_window().get("class")
+                if name:
+                    return (f"I see {short(name, 45)} on the desktop, but it exposes no accessible window. "
+                            "Say “List windows” or use ParaGlide Control for a separate copy of the app.")
+            return ("I can't see controls in the selected window. Say “List windows” or open "
+                    "ParaGlide Control to use a separate copy of an app.")
+        scope = ("Only the private desktop" if private else
+                 "Only the separate web window" if self.opts.get("web") else "Limited desktop access")
+        if snap.protected:
+            return f"{scope}. This window has protected fields. Handle any password prompt yourself. Vision is paused."
+        clicks = sum("click" in n.ops for n in snap.controls)
+        fields = sum("fill" in n.ops and not (snap.truncated and n.private_paste) for n in snap.controls)
+        visible = (f"I found {clicks} clickable control{'s' if clicks != 1 else ''} and "
+                   f"{fields} editable field{'s' if fields != 1 else ''}." if snap.controls
+                   else "This window exposes no readable controls.")
+        vision = "Model vision is off."
+        if self.opts.get("vision"):
+            vision = ("Vision is paused for this window." if snap.truncated else
+                      "Vision is on for one active window.")
+        if snap.truncated:
+            visible += " Some controls may be missing."
+        hint = " Say “Show controls” to see available targets." if clicks or fields else ""
+        return f"{scope}. {visible} {vision}{hint}"
+
+    def window_list(self):
+        """Report compositor-only windows without treating them as action targets."""
+        if self.opts.get("pinned"):
+            window = self.desktop.observe(self.target).target
+            return window.app if PRIVATE.search(window.title) else window.label
+        regular = not (self.opts.get("control") or self.opts.get("web"))
+        try:
+            visible = self.desktop.windows()
+        except Problem:
+            if not regular:
+                raise
+            visible = []
+        names = [short(t.app) if PRIVATE.search(t.title) else t.label for t, _, _ in visible]
+        if regular:
+            from .desktop import hypr_clients
+            covered = Counter(t.pid for t, _, _ in visible)
+            extra = Counter()
+            for pid, _, app in sorted(hypr_clients()):
+                if covered[pid]:
+                    covered[pid] -= 1
+                elif pid not in {os.getpid(), os.getppid()}:
+                    extra[short(app, 45)] += 1
+            names.extend(f"{app}{' ×'+str(n) if n > 1 else ''} (window only)" for app, n in extra.items())
+        if len(names) > 8:
+            names = [*names[:7], f"… and {len(names)-7} more entries"]
+        return "\n".join(names) or "No accessible windows."
+
     def execute(self, cmd):
+        if cmd.op == "access":
+            self.send("say", text=self.access())
+            return
         if cmd.op == "agent" and self.opts.get("agent"):
             from .agent import Agent
             return Agent(self).run(cmd.text)
@@ -110,21 +149,21 @@ class Task:
             return handle_text(self, self.observe(), cmd)
         if cmd.op in {"gesture", "shortcut", "ocr"}:
             raise Problem("This needs a private desktop. Start with “paraglide control -- APP”.")
+        if cmd.op == "launchers":
+            if self.opts.get("control") or self.opts.get("web") or self.opts.get("pinned"):
+                raise Problem("This session is limited to the selected app. Use ParaGlide Wake to launch other apps.")
+            from .launch import menu_examples
+            self.send("say", text=menu_examples())
+            return
         if cmd.op == "windows":
-            names = [t.label for t, _, _ in self.desktop.windows()]
-            self.send("say", text="\n".join(names[:8]) or "No accessible windows.")
+            self.send("say", text=self.window_list())
             return
         if cmd.op == "use":
             self.target = cmd.target
             self.numbers = {}
         if cmd.op == "open":
-            if self.opts.get("control"):
-                raise Problem("Open files from inside the private app, or start a separate session.")
-            if self.opts.get("web"):
-                raise Problem("This session is restricted to its own web window.")
-            self.send("say", text=open_app(cmd.target, self.approve))
-            self.send("target", target=None)
-            self.target = None
+            from .launch import open_apps
+            open_apps(self, cmd.target)
             return
         if cmd.op == "ask" and not self.opts.get("model"):
             raise Problem("Try “show controls” or “help”. For open-ended tasks, start with --model.")
@@ -162,6 +201,9 @@ class Task:
         try:
             item = snap.resolve(cmd)
         except NotFound:
+            if (self.opts.get("control") and cmd.op in {"fill", "append"} and cmd.target
+                    and any(n.role == "entry" and norm(n.name) == norm(cmd.target) for n in snap.controls)):
+                raise Problem("I can't edit that field. Choose an empty, labelled text input.") from None
             if (not self.opts.get("model") or norm(cmd.target).startswith(("#", "number "))
                     or cmd.op not in {"mark", "point", "fill", "click", "append"}):
                 raise
@@ -204,6 +246,8 @@ class Task:
 
     def act(self, snap, item, cmd, source):
         cmd = validate_action(cmd, item)
+        if item.private_paste and (snap.truncated or snap.protected or not self.opts.get("control")):
+            raise Problem("Please choose an unprotected field on the private desktop.")
         if snap.truncated and source != "model" and control_number(cmd.target) is None:
             raise Problem("The window is too large to match safely. Use “show controls” and a number.")
         reviewed = (needs_review(cmd, item, source, self.opts.get("hands_free", False))
@@ -213,15 +257,23 @@ class Task:
         fresh = self.observe()
         if fresh.target != snap.target:
             raise Problem("The window changed during this step. Please check it.")
-        if reviewed and cmd.op == "click" and fresh.form_state() != snap.form_state():
+        if reviewed and (cmd.op == "click" or item.private_paste) and fresh.form_state() != snap.form_state():
             raise Problem("The form changed during review. Check it before continuing.")
+        if item.private_paste:
+            from .workspace import fingerprint
+            if fingerprint([snap]) != fingerprint([fresh]):
+                raise Problem("The page changed during review. Check it before continuing.")
         item = fresh.recheck(item)
         if source != "model" and cmd.target and control_number(cmd.target) is None:
             if fresh.resolve(cmd).path != item.path:
                 raise Problem("The target changed. Try the step again.")
         if item.rect and item.rect.intersect(self.screen):
             self.send("aim", mark=mark_for(item, self.screen, "box"))
-        message = self.desktop.perform(cmd, item)
+        if item.private_paste:
+            from .actions import fill_private_entry
+            message = fill_private_entry(self, fresh, item, cmd)
+        else:
+            message = self.desktop.perform(cmd, item)
         if cmd.op == "format" and source == "speech":
             self.send("acted", text=message, formatted=[cmd.target, item.path])
         else:

@@ -64,7 +64,25 @@ For the combined test, use the [Piper environment](#voice-wake) below, bubblewra
   --agent-cues "$work/agent" --agent-cuda --frames "$work/agent-hyprland"
 ~~~
 
-The latter command runs the [nested Hyprland](#nested-hyprland) checks at 100% and the agent at 125%. Adjust the GPU nodes for your machine. Omitting `--cuda` or `--agent-cuda` selects CPU speech with `base.en`, which can mishear the app names. The test passes only when the actual speech, draft, revision, field value, file, cancellation, timeout and mute checks all succeed.
+The latter command runs the [nested Hyprland](#nested-hyprland) checks at 100% and the agent at 125%. Adjust the GPU nodes for your machine. Omitting `--cuda` or `--agent-cuda` selects CPU speech with `base.en`, which can mishear the app names. Generate fresh cues if an older set lacks `miccheck.wav` or `retry.wav`. The test activates the GTK **Talk** button, checks the local mic response, then repeats the entire spoken wake request in a single turn. It also checks the actual speech, draft, revision, field value, file, cancellation, timeout and mute.
+
+For the desktop launch check, install GNOME Calculator, GNOME Text Editor and `dbus-update-activation-environment`. The test starts with no app windows. It approves only the expected launchers and document reviews, then uses a separate accessibility client to check the windows and both drafts.
+
+~~~sh
+"$work/tts/bin/python" -I tests/wake_samples.py /path/to/en_US-lessac-medium.onnx "$work/launch" --launch
+/usr/bin/python3 tests/pipewire.py --launch "$work/launch" "$work/launch-frames" --cuda
+/usr/bin/python3 -I tests/hyprland.py --render-node /dev/dri/renderD128 --nvidia /dev/nvidia0 \
+  --launch-cues "$work/launch" --agent-cuda --frames "$work/launch-hyprland"
+~~~
+
+For a private browser, use the same audio and compositor dependencies, [private display helpers](docs/commands.md#private-desktop), Brave or Chromium and the [vision model](README.md#use-a-local-model). The test opens a local HTML fixture in a blank profile, with no network or host browser session. Only the accessibility service is available for D-Bus activation, so a desktop keyring prompt can still appear outside the test. This check uses the Control launcher's continuous listening mode.
+
+~~~sh
+"$work/tts/bin/python" -I tests/wake_samples.py /path/to/en_US-lessac-medium.onnx "$work/browser" --browser
+/usr/bin/python3 tests/pipewire.py --browser "$work/browser" "$work/browser-frames" --cuda
+~~~
+
+Check the actual click and paste reviews, the returned input and the page's independent confirmation. The test also attempts an overwrite and a paste into a field that moves focus. Both must stop before delivery.
 
 For the standalone agent wake benchmark, run `.venv-voice/bin/python -I tests/wake_eval.py --agent --device cuda --model large-v3-turbo --details "$work"/fresh/*` after generating the 24-speaker sample below. No actions are executed by this benchmark.
 

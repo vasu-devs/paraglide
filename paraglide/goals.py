@@ -30,6 +30,22 @@ LITERAL = re.compile(r"^(?:type|enter|append|say|show text|fill|set)\b|^(?:write
 REFERENCE = r"(?:that|it|those|the (?:previous |last )?(?:result|answer|draft|list|summary))"
 
 
+def capability_question(text):
+    """Match questions about the running agent, never quoted work or a named launch."""
+    value = re.sub(r"[^\w'’]+", " ", text.casefold()).strip().replace("’", "'")
+    value = re.sub(r"^(?:(?:hi|hello|hey|okay|ok|so|please|(?:para ?)?glide) )+", "", value)
+    return bool(re.fullmatch(
+        r"(?:(?:tell me )?what (?:all )?(?:(?:can|could|do) you|you can) (?:actually |really )?do"
+        r"|what (?:kind(?:s)? of )?(?:work|tasks|things|actions) can you (?:do|perform|handle)"
+        r"|what are (?:your (?:abilities|capabilities|limitations|features|functions)|you capable of)"
+        r"|(?:can you|could you|are you able to|do you) (?:actually |really |directly )?"
+        r"(?:do (?:anything|things|stuff|everything|(?:some )?(?:work|tasks))"
+        r"|(?:open|launch|start|use|control|operate|interact with) (?:any |other |my |some |different )?"
+        r"(?:apps|applications|programs|windows)(?: and (?:do (?:things|work|tasks)|use them))?"
+        r"|(?:execute|run) (?:system |shell |terminal )?commands))"
+        r"(?: (?:for me|here|right now|on (?:my|the|this) (?:laptop|computer|desktop|pc)|in linux))*", value))
+
+
 def transfer_previous(user):
     return bool(re.match(rf"^(?:put|paste|place|copy|insert|use) {REFERENCE} (?:in|into|to|as|on)\b",
                          strip_intro(user), re.I))
@@ -118,11 +134,12 @@ def route(text, commands, revising=False):
     if not value:
         return commands
     agent = [Command("agent", text=text)]
-    if revising or uses_previous(text) or any(c.op == "ask" for c in commands):
+    # Resolve every app before starting the first one. In particular “open
+    # X then type …” must never send input to whatever happens to be active.
+    from .launch import launch_text
+    if launch_text(value) and (commands[0].op in {"ask", "open"}):
         return agent
-    if (commands[0].op == "open" and re.search(r"\b(?:and|then)\s+(?:please )?(?:write|draft|"
-            r"compose|fill|make|prepare|create|summari[sz]e)\b", value, re.I)
-            and not re.search(r'["“”]', value)):
+    if revising or uses_previous(text) or any(c.op == "ask" for c in commands):
         return agent
     if (re.match(r"^(?:set|fill)\b", value, re.I) and not re.search(r'["“”]', value)
             and re.search(r"\b(?:from the|from my|based on|using|according to)\b", value, re.I)):

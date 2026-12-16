@@ -78,6 +78,21 @@ def subprocess_env(home, temp, authority):
     }
 
 
+def private_app(argv, env):
+    """Enable both sides of Chromium's accessibility bridge in this guest only."""
+    if Path(argv[0]).name not in {
+        "brave", "brave-browser", "brave-browser-stable", "chromium", "chromium-browser",
+        "google-chrome", "google-chrome-stable",
+    }:
+        return argv, env
+    switches = {arg.partition("=")[0] for arg in argv[1:]}
+    if "--disable-renderer-accessibility" in switches:
+        return argv, env
+    if "--force-renderer-accessibility" not in switches:
+        argv = [argv[0], "--force-renderer-accessibility=complete", *argv[1:]]
+    return argv, dict(env, ACCESSIBILITY_ENABLED="1")
+
+
 class DesktopSession:
     def __init__(self, argv, size):
         for name in ("Xvfb", "dbus-daemon", "openbox"):
@@ -162,14 +177,19 @@ class DesktopSession:
             self.manager = self.spawn([helper("openbox"), "--sm-disable"],
                                       env=environment("openbox", self.env))
             for _ in range(100):
-                if self.properties("_NET_SUPPORTING_WM_CHECK"):
-                    break
                 if self.manager.poll() is not None:
                     raise Problem("The private window manager stopped at startup.")
+                # Openbox advertises itself before it handles MapRequest.
+                # A fast guest can otherwise stay alive with an unmapped
+                # window. Wait for the initial (empty) list of clients.
+                if (self.properties("_NET_SUPPORTING_WM_CHECK") and
+                        self.root.get_full_property(self.atoms["_NET_CLIENT_LIST"], X.AnyPropertyType) is not None):
+                    break
                 time.sleep(.04)
             else:
                 raise Problem("The private window manager didn't start.")
-            self.app = self.spawn(argv)
+            app, app_env = private_app(argv, self.env)
+            self.app = self.spawn(app, env=app_env)
             self.last_clients = time.monotonic()
             print(f"ParaGlide private app home · {home}", flush=True)
         except BaseException as exc:

@@ -16,13 +16,14 @@ from pathlib import Path
 from gi.repository import GLib
 
 from .controls import short
-from .goals import (read_only, retracts, revision, route, save_previous, transfer_previous,
+from .goals import (capability_question, read_only, retracts, revision, route, save_previous, transfer_previous,
                     uses_previous, wants_document)
-from .intent import LOCAL, Command, Problem, sequence, spoken, voice_text, wake_control
+from .intent import LOCAL, Command, Problem, mic_question, sequence, spoken, voice_text, wake_control
 from .scene import Mark, Scene, State
 
 ROOT = Path(__file__).resolve().parent.parent
 MUTED = "Unmute your mic in Linux to use voice wake."
+PAUSE_FOR_TALK = "Pause briefly. Speak when the badge says Listening."
 TASK_BOOT = (
     "import sys;sys.path.insert(0,sys.argv[1]);"
     "from paraglide.task import main;raise SystemExit(main())"
@@ -151,6 +152,9 @@ class Session:
         self.input_muted = False
         self.awake = False
         self.conversing = False
+        self.waiting_for_quiet = False
+        self._wake_miss = None
+        self._mic_reply = None
         self.open_lips = None
         self.speaking = False
         self.decoding = False
@@ -195,6 +199,8 @@ class Session:
                 return "Mic muted"
             if not self.listening:
                 return "Starting…"
+            if self.waiting_for_quiet:
+                return "Pause…"
             if self.decoding and not self.speaking:
                 return "Decoding…"
             if self.config.standby and not self.awake and not self.conversing:
@@ -303,6 +309,17 @@ class Session:
         self.context.clear()
         self.cancel()
 
+    def capabilities(self):
+        if self.desk:
+            return ("I can click, type, scroll and drag on this private desktop. Say “Show controls”. "
+                    "Use ParaGlide Wake to open apps on your regular desktop.")
+        if self.web or self.config.target:
+            return ("I can read controls, click buttons and draft text in this window. "
+                    "Say “Show controls”. Use ParaGlide Wake to open other apps.")
+        return ("I can open apps, use visible controls and write in accessible editors. "
+                "Try “Open Calculator and Text Editor”. Each launch needs an on-screen approval. "
+                "I can't run shell commands or control every window.")
+
     def submit(self, text, source="text", expected_field=""):
         if self.lips:
             if source == "speech":
@@ -360,7 +377,13 @@ class Session:
                 self.video.submit(raw, source)
                 return
             if agent:
-                steps = route(raw, steps, revising)
+                if mic_question(raw):
+                    self._mic_reply = self.mic_status(source)
+                    steps = [Command("answer", text=self._mic_reply)]
+                elif (len(steps) == 1 and steps[0].op == "help") or capability_question(raw):
+                    steps = [Command("answer", text=self.capabilities())]
+                else:
+                    steps = route(raw, steps, revising)
             goal = None
             if steps[0].op == "agent":
                 if revising:
@@ -534,7 +557,10 @@ class Session:
         elif kind == "scope" and self.goal:
             self.goal["windows"] = event["windows"]
         elif kind == "opened" and self.goal:
-            self.goal["request"] = text
+            if text:
+                self.goal["request"] = text
+            else:
+                self.goal = None
         elif kind == "draft" and self.goal:
             self.goal["draft"] = text
         elif kind in {"offer", "document"}:
@@ -660,6 +686,68 @@ class Session:
             self._forget_notes()
             raise
 
+    def mic_status(self, source="text"):
+        """The recogniser and session know the mic state. A text model doesn't."""
+        if not self.voice:
+            return "The microphone is off in ParaGlide. Open ParaGlide Wake to enable it."
+        if self.input_muted:
+            return MUTED
+        if not self.listening:
+            return "The microphone is starting. Wait for the listening indicator."
+        if self.waiting_for_quiet:
+            return PAUSE_FOR_TALK
+        heard = "I heard you. " if source == "speech" else "The microphone is on. "
+        if (source != "speech" and self.config.standby and self.config.agent
+                and (self.review or self.worker or self.speaking or self.decoding)):
+            return heard + self.talk_problem()
+        if not self.config.standby:
+            if self.config.wake:
+                return heard + f"Start each request with “{self.config.wake}”."
+            return heard + "You can speak without a wake phrase."
+        if self.conversing:
+            return heard + "You can keep talking until 30 seconds of silence."
+        name = self.config.phrase or "Hey Glide"
+        if self.awake:
+            return heard + "Listening for one request."
+        if not self.config.agent:
+            return heard + f"Say “{name}” before each request."
+        if source != "speech" and self._wake_miss:
+            stage, when = self._wake_miss
+            if time.monotonic() - when <= 20:
+                reason = ("Speech detected, but the wake phrase wasn't confirmed."
+                          if stage == "verification" else "Speech detected. I missed the wake phrase at the start.")
+                return heard + reason + f" Pause, then say “{name}” or run paraglide talk."
+        return heard + f"Say “{name}, stay with me” for follow-ups."
+
+    def talk_problem(self):
+        """Explain why a manual start is unavailable, without reading any task content."""
+        if self.closed or not self.config.agent or not self.config.standby or not self.voice or self.lips:
+            return "Start ParaGlide Wake with paraglide wake --agent."
+        if self.input_muted:
+            return MUTED
+        if not self.listening:
+            return "The microphone is starting. Wait for the listening indicator."
+        if self.waiting_for_quiet:
+            return PAUSE_FOR_TALK
+        if self.review:
+            return "Finish the pending review before starting a conversation."
+        if self.worker:
+            return "A task is running. Wait for it to finish or cancel it."
+        if self.speaking or self.decoding:
+            return "Processing speech. Wait for the result."
+        return ""
+
+    def talk(self):
+        """Open one time-limited conversation on an already active wake mic."""
+        if self.talk_problem():
+            return False
+        try:
+            self._speech_cutoff = time.monotonic()
+            self.voice.send("talk")
+        except Problem:
+            return False
+        return True
+
     def enable_wake(self, phrase=""):
         if phrase:
             from .wake_model import validate
@@ -684,7 +772,7 @@ class Session:
 
     def disarm(self):
         if self.voice and self.config.standby:
-            self.awake = self.conversing = False
+            self.awake = self.conversing = self.waiting_for_quiet = False
             self._speech_cutoff = time.monotonic()
             try:
                 self.voice.send("disarm")
@@ -715,7 +803,9 @@ class Session:
             self.voice.close(wait=wait)
             self.voice = None
         self.input_muted = self.awake = self.listening = self.speaking = self.decoding = self.conversing = False
-        if self.notice == MUTED:
+        self.waiting_for_quiet = False
+        self._wake_miss = None
+        if self.notice in (MUTED, PAUSE_FOR_TALK):
             self.notice = ""
         self.level = 0
         self.refresh()
@@ -724,6 +814,17 @@ class Session:
         if worker is not self.voice or self.closed:
             return
         kind = event["event"]
+        if kind == "wake-missed":
+            # Only a stage and its age are useful. Never log text or change the
+            # visible overlay in response to ordinary background speech.
+            self._wake_miss = (event["stage"], time.monotonic())
+            return
+        if kind in {"listening", "input-muted", "start", "awake", "conversation"}:
+            self._wake_miss = None
+        if kind in {"listening", "input-muted", "standby", "conversation", "talk-timeout"}:
+            self.waiting_for_quiet = False
+            if self.notice == PAUSE_FOR_TALK:
+                self.notice = ""
         if kind == "listening":
             self.listening = True
             self.input_muted = False
@@ -742,10 +843,17 @@ class Session:
         elif kind == "standby":
             self.speaking = self.decoding = self.awake = self.conversing = False
             self.level = 0
+        elif kind == "pause-for-talk":
+            self.waiting_for_quiet = True
+            self.note(PAUSE_FOR_TALK, 3)
+        elif kind == "talk-timeout":
+            self.note("I couldn't find a pause. Try Talk again when it's quieter.", 3)
         elif kind == "conversation":
             self.decoding = self.awake = False
             self.conversing = event["recorded_at"] > self._speech_cutoff
             if self.conversing:
+                if self.model_host:
+                    self.model_host.warm()
                 self.note("Listening until 30 seconds of silence. Say “go to sleep” for standby.", 3)
             else:
                 self.disarm()
@@ -755,8 +863,15 @@ class Session:
             self.level = 0
             if not self.awake:
                 self.disarm()
+            elif getattr(self.config, "agent", False) and self.model_host:
+                self.model_host.warm()
         elif kind == "start":
             self.speaking = True
+            # A previous mic check must not look like the next task's result,
+            # even when the new utterance is unclear or the task fails.
+            if self._mic_reply and self.scene.state.text == self._mic_reply:
+                self.scene.say("")
+            self._mic_reply = None
             if self.config.phrase and self.notice == f"Say “{self.config.phrase}” to start.":
                 self.note("")
         elif kind == "end":

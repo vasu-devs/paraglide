@@ -18,9 +18,11 @@ from .helpers import helper
 def parser():
     p = argparse.ArgumentParser(prog="paraglide", description="Voice, silent lip reading, text and screen annotations for Linux.")
     p.add_argument("--version", action="version", version=f"ParaGlide {__version__}")
-    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "wake", "mute", "stop", "cancel", "ask", "doctor",
+    p.add_argument("action", nargs="?", choices=("start", "toggle", "listen", "wake", "talk", "voice-status",
+                                                 "mute", "stop", "cancel", "ask", "doctor",
                                                  "agent", "control", "video", "referee", "lips", "read-lips"),
-                   default="start", help="Use wake to listen for “Hey Glide”, mute to close the mic, or lips for a silent draft.")
+                   default="start", help="Use wake to listen for “Hey Glide”, talk for a conversation in active agent wake mode, "
+                   "mute to close the mic, or lips for a silent draft.")
     p.add_argument("instruction", nargs="*", help="Text for ask, or a local video for read-lips.")
     p.add_argument("--json", action="store_true", help="With read-lips, print up to three alternative readings as JSON.")
     p.add_argument("--listen", action="store_true", help="Start with the microphone on.")
@@ -90,6 +92,8 @@ def parse_args(argv):
         p.error("--check-wake is for doctor")
     if args.action == "mute" and len(argv) != 1:
         p.error("use mute on its own to switch off the microphone")
+    if args.action in {"talk", "voice-status"} and len(argv) != 1:
+        p.error(f"use {args.action} on its own with an existing ParaGlide session")
     if args.action == "wake":
         args.standby = True
     if args.phrase is not None:
@@ -341,6 +345,23 @@ def main(argv=None):
         if len(args_in) != 4:
             return 2
         action = args_in[1]
+        if action == "voice-status":
+            state = active.session.mic_status() if active else "ParaGlide is not running."
+            if hasattr(request, "print_literal"):
+                request.print_literal(state+"\n")
+            else:
+                print(state, flush=True)
+            return 0
+        if action == "talk":
+            if active and active.session.talk():
+                return 0
+            reason = active.session.talk_problem() if active else "Start ParaGlide Wake with paraglide wake --agent."
+            message = (reason or "The speech worker did not accept the request. Check paraglide voice-status.")+"\n"
+            if hasattr(request, "printerr_literal"):
+                request.printerr_literal(message)
+            else:
+                sys.stderr.write(message)
+            return 2
         if picker:
             if action == "mute":
                 # The recorder would start as soon as the chooser returns.

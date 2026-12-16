@@ -4,6 +4,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from gi.repository.Gio import ApplicationCommandLine
 
 assert os.environ.get("GDK_BACKEND") == "broadway"
 assert Path.home().name.startswith("paraglide-test-")
@@ -32,9 +33,11 @@ try:
     secondary("mute")
     secondary("mute")
     assert p.poll() is None and running()
-    for argv in (["--target", "Another app", "ask", "Clear"], ["control"], ["video"]):
+    for argv in (["--target", "Another app", "ask", "Clear"], ["control"], ["video"], ["talk"]):
         refused = subprocess.run([program, *argv], timeout=5)
         assert refused.returncode == 2
+    if hasattr(ApplicationCommandLine, "print_literal"):
+        assert "microphone is off" in subprocess.check_output([program, "voice-status"], text=True, timeout=5)
     secondary("ask", "Make it a railway clock")
     secondary("ask", "Export SVG")
     paths = list(folder.glob("ParaGlide-*.svg"))
@@ -49,6 +52,8 @@ try:
     assert not running()
     secondary("stop")
     secondary("mute")
+    assert subprocess.run([program, "talk"], timeout=5).returncode == 2
+    secondary("voice-status")
     assert not running()
     print("PASS  Single instance, forwarded instruction, private SVG file, cancellation, toggle and stop")
 finally:

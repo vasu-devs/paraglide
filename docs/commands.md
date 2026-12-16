@@ -10,6 +10,12 @@ After [local model setup](agent.md), use `paraglide agent` to type or `paraglide
 
 | Say or type | What happens |
 | --- | --- |
+| Which apps can you open? | Show examples from the installed application menu |
+| Open Calculator and Text Editor | Review each launch in order and check for the windows |
+| Open two new Calculator windows | Request two distinct windows, each with its own review |
+| Open Brave and go to example dot org | Review the browser and full address together, then request the page |
+| Open YouTube · Open Gmail · Open GitHub | Review the website address before passing it to the default browser |
+| Open a new Text Editor window and type hello from London | Review the launch and the exact text, then verify it in the blank document |
 | Make a packing list for two days in Goa and save it as a note | Preview and create a private text file |
 | Actually, include only three things | Revise the last draft and leave the saved file alone |
 | Save it as a note | Make a separate copy of the current draft |
@@ -85,6 +91,22 @@ With a local vision model, `control --model MODEL --vision -- APP` also allows o
 Check **both the window and the focused field** in the viewer. A gesture can affect any part of the private screen. Clicks, drags, pasted text and shortcuts ask first even with `--hands-free`. Direct arrows, moves and wheel steps run immediately when typed. For speech they need review unless hands-free mode is enabled. A sent event is no guarantee the app acted on it. Check the app, or ask it to **Read** a named field.
 
 The stop square or `paraglide stop` asks before closing the desktop. Cancel keeps your work open with the microphone off. Save before confirming. The guest profile under `$XDG_DATA_HOME/paraglide/desktops` (normally `~/.local/share/paraglide/desktops`) is retained. Its path is printed at launch. Use an absolute path to save somewhere else. See [the privacy boundaries](../SECURITY.md).
+
+### Private browser
+
+End the current session first. With the [vision model](../README.md#use-a-local-model) and private desktop helpers installed, choose Brave in **ParaGlide Control**. Or run the following from the checkout.
+
+~~~sh
+./bin/paraglide control --agent --vision -- brave
+~~~
+
+This starts a new profile with its own display. The mic starts off. Click the canopy to listen continuously until you mute it. For the wake phrase instead, add `--standby` before the double dash. For accelerated speech, add `--device cuda --speech-model large-v3-turbo` there too after [GPU setup](#gpu-speech).
+
+Handle first-run and keyring prompts manually. Keep sensitive pages out of the session. Open a page you trust, then ask **“Can you see my screen?”** or **“Show controls.”** When the page has a labelled empty text field, try **“Set Destination to Lisbon”** with the actual field name. A task can also use a button to reveal information, then propose filling the field. Each action needs **Allow once**. Check the page afterward.
+
+The private launcher requests [Linux accessibility](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/ui/accessibility/platform/atk_util_auralinux.cc) and [renderer accessibility](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/tools/accessibility/inspect/) for recognised Chromium browsers. It keeps explicit renderer flags. It leaves other running browsers and system preferences alone.
+
+Page fields that lack accessible editing can accept one reviewed paste into an empty, labelled, single-line text or search input. The limit is 600 visible characters. The browser may run page code on focus, paste or typing. A field that redirects focus, becomes unavailable or fails readback can stop the task. This check cannot establish that a site saved a change. The [separate WebKit window](#dedicated-web-window) has different navigation and editing rules.
 
 ### Arch helpers
 
@@ -224,6 +246,10 @@ Run `./bin/setup-wake` once. Run `./bin/paraglide doctor --check-wake` to load t
 | “Hey Glide, read my lips” | Stop the microphone and open the silent panel. You still choose when to start the camera |
 | “Hey Glide, mute the microphone” or “Hey Glide, stop listening” | Stop capture. Relaunch voice wake manually to use it again |
 
+Run `./bin/paraglide voice-status` from the same graphical session to check the microphone mode. For 20 seconds after a missed wake in agent mode, the status can distinguish speech without an initial keyword match from a name that Whisper couldn't confirm. It reports only the stage. It never returns a transcript.
+
+If an active `wake --agent` session misses the name, click **Talk** next to the badge or run `./bin/paraglide talk`. Wait for **Listening** before speaking. If you see **Pause…**, give the mic a moment of quiet. The app discards speech already in progress. If it cannot find a pause within three seconds, try again. The text on the badge still opens the keyboard entry. The canopy controls the mic, and the square closes ParaGlide. Neither command starts a stopped microphone.
+
 **“Hey ParaGlide”** is another default trigger. To replace both names, run `./bin/paraglide wake --phrase "Hello Computer"`. This can switch a running session to a new phrase. Choose two to four English words with single spaces, up to 32 letters and spaces in total. Try distinctive words that are easy for you to pronounce. The custom phrase is visible in the launcher arguments. Very long phrases may run past the detector's 2.24-second window. The option lasts for this session. You can also pass `--phrase` to `doctor --check-wake`.
 
 Use `./bin/paraglide mute` to stop capture even when speech recognition fails. It leaves the session open and is safe to repeat. `./bin/paraglide cancel` interrupts the current task or listening window. If you see **Mic muted**, check Linux sound settings. With PipeWire and [wpctl](https://pipewire.pages.freedesktop.org/wireplumber/man/wpctl.html), the worker periodically checks the default source and releases the recorder on a detected mute. While it waits, unmuting in Linux resumes capture. Mute ParaGlide itself to prevent that.
@@ -246,6 +272,10 @@ Login uses [XDG Autostart](https://specifications.freedesktop.org/autostart/late
 #### How it works
 
 Silero detects speech onset. A local [sherpa-onnx keyword model](https://k2-fsa.github.io/sherpa/onnx/kws/pretrained_models/index.html) checks the beginning of the phrase on the CPU. For a candidate, Whisper also has to decode a matching name at the start. Following a successful wake without an instruction, the next utterance goes directly to Whisper. Only the instruction goes to the command handler. The microphone stays open between turns. A voice, playback or similar-sounding phrase can trigger an unintended command. See [recorded results and limitations](evidence.md#voice-wake).
+
+In agent wake mode, the detector can retry a very quiet prefix with increased volume in memory. Whisper checks the original audio. Linux input levels stay unchanged. With the default 704 ms pause, the detector can reset after 320 ms of quiet if it has already discarded an unrelated prefix. A possible command always gets the full pause. On CUDA, the worker can begin decoding after 288 ms of quiet. If speech resumes or the remaining audio is ambiguous, it decodes the full phrase.
+
+If you repeat “Hey Glide, stay with me” before the first pause ends, ParaGlide can combine the two requests into one conversation. Every part must be a request to start a conversation. A name inside a draft does not count as a new request.
 
 The installer fetches the English GigaSpeech 3.3M model from [k2-fsa](https://github.com/k2-fsa/sherpa-onnx/releases/tag/kws-models), checks the archive and five individual files against [the pinned hashes](../paraglide/wake_model.py) and tests the detector on silence. Keyword packages live in `.paraglide/wake`. The base speech setup works independently. Use `./bin/setup-wake --directory /path/to/new-folder` at first setup to store the detector elsewhere. Keep both locations in place.
 

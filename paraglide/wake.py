@@ -15,14 +15,16 @@ import sys
 import threading
 import time
 
-from .intent import QUIT, STOP, strip_intro, wake_control
+from .intent import HEY_GLIDE as PREFIX, QUIT, STOP, strip_intro, wake_control
 from .speech import (FRAME, MAX_QUEUE_AGE, RATE, Gate, emit, input_muted, probabilities,
                      publish, source, transcribe)
 
 WINDOW = 8
 CONVERSATION = 30
 PREFIX_FRAMES = 70  # 2.24 seconds, including the VAD pre-roll.
-PREFIX = re.compile(r"^\s*hey[\s,.!?–—-]*(?:para[\s-]*)?glide\b[\s,.!?:;–—-]*", re.I)
+EARLY_FRAMES = 9  # 288 ms of silence, leaving 416 ms of the usual agent pause.
+RESET_FRAMES = 10  # 320 ms of quiet after a rejected prefix, never during a command.
+TALK_WAIT = 3  # Never leave a manual request pending in a noisy room.
 # Include ordinary, similar-sounding alternatives. A prompt with only the
 # product name can turn a greeting like “hey, glad…” into a false command.
 HINTS = "Hey Glide. Hey ParaGlide. Hey, glad you came. Clive. Mute the microphone. Read my lips."
@@ -35,15 +37,27 @@ class InputMuted(Exception):
 
 def command(text, followup, prefix=PREFIX):
     """None rejects a candidate. An empty string opens a single timed turn."""
+    text = text.lstrip()
     match = prefix.match(text)
-    if not match and not followup:
+    if not match and (not followup or not text.strip()):
         return None
-    value = text[match.end():].strip() if match else text.strip()
+    # Two quick attempts can arrive in the same utterance. Consume only
+    # consecutive, complete names at the start, never a name in dictation.
+    while match:
+        text = text[match.end():]
+        match = prefix.match(text)
+    value = text.strip()
     if wake_control(value) == "arm":
         return ""
-    if not match and not value:
-        return None
     return value
+
+
+def conversation_request(value, prefix=PREFIX):
+    """Two complete retries can share one pause. Every part must ask to talk."""
+    if wake_control(value) == "talk":
+        return True
+    attempts = prefix.split(value)
+    return len(attempts) > 1 and all(wake_control(part) == "talk" for part in attempts)
 
 
 def frames(stream, args):
@@ -106,7 +120,7 @@ class Wake:
         hints = HINTS
         if phrase:
             words = r"[\s,.!?–—-]+".join(map(re.escape, phrase.split()))
-            self.prefix = re.compile(r"^\s*"+words+r"\b[\s,.!?:;–—-]*", re.I)
+            self.prefix = re.compile(r"\b"+words+r"\b[\s,.!?:;–—-]*", re.I)
             hints = phrase+". Mute the microphone. Read my lips."
         self.hinted.vocabulary = (hints+" "+args.vocabulary).strip()
         self.follow_args = copy(args)
@@ -122,17 +136,38 @@ class Wake:
         self.onset = self.until = self.speech_end = 0.
         self.active = self.discard = self.followup = False
         self.skip_quiet = 0
+        self.talk_at = None
         self.stream = None
+        self.early = None
+        self.tried_early = False
 
     def standby(self, skip=False):
         self.deadline = self.origin = 0.
         self.conversation = False
         self.active = self.followup = False
         self.stream = None
+        self.early = None
+        self.tried_early = False
         self.gate = Gate(self.args.pause)
         self.discard = False
         self.skip_quiet = self.gate.quiet_limit if skip else 0
+        self.talk_at = None
         emit("standby")
+
+    def manual_talk(self, now):
+        if self.skip_quiet:
+            # Speech from before the click must end before Listening appears.
+            self.talk_at = now
+            emit("pause-for-talk")
+        else:
+            self.converse(now, now)
+
+    def converse(self, clock, recorded_at):
+        self.talk_at = None
+        self.conversation = True
+        self.deadline = clock + CONVERSATION
+        self.origin = 0.
+        emit("conversation", recorded_at=recorded_at)
 
     def detect(self, samples, end):
         import numpy as np
@@ -152,6 +187,16 @@ class Wake:
                         and result.timestamps[0] <= .42)
         return False
 
+    def quiet_keyword(self, frames):
+        """Retry a faint prefix at a bounded gain, without changing mic volume."""
+        import numpy as np
+        samples = np.concatenate(frames)
+        peak = float(np.max(np.abs(samples)))
+        if not 0 < peak < .05:
+            return False
+        self.stream = self.detector.create_stream()
+        return self.detect(samples * min(16., .4 / peak), True)
+
     def feed(self, index, frame, probability, now):
         import numpy as np
         clock = now if self.live else index*FRAME/RATE
@@ -161,6 +206,14 @@ class Wake:
         self.last = index
         if self.skip_quiet:
             self.skip_quiet = self.skip_quiet-1 if probability < .35 else self.gate.quiet_limit
+            if self.talk_at is not None:
+                if clock - self.talk_at >= TALK_WAIT:
+                    self.talk_at = None
+                    emit("talk-timeout")
+                elif not self.skip_quiet:
+                    if not self.args.wav and input_muted():
+                        raise InputMuted
+                    self.converse(clock, self.talk_at)
             return
         if self.deadline and not self.gate.frames and clock > self.deadline:
             self.standby()
@@ -168,6 +221,8 @@ class Wake:
         if probability >= .35:
             self.until, self.speech_end = now, clock
         if event == "start":
+            self.early = None
+            self.tried_early = False
             # The first utterance can arrive before the pre-roll is full.
             # Keep token timestamps relative to the same onset on cold start.
             missing = self.gate.pre.maxlen - len(self.gate.frames)
@@ -183,17 +238,39 @@ class Wake:
         if self.stream is not None:
             samples = np.concatenate(self.gate.frames) if event == "start" else frame
             limit = len(self.gate.frames) >= PREFIX_FRAMES
-            if self.detect(samples, bool(audio) or limit):
+            final = bool(audio) or limit
+            if self.detect(samples, final) or (
+                    final and self.stream is not None and getattr(self.args, "conversation", False)
+                    and self.quiet_keyword(audio or self.gate.frames)):
                 self.active = True
                 emit("start")
             elif self.stream is None or limit:
                 self.stream = None
                 self.discard = True
+        if (self.discard and self.gate.frames and self.gate.quiet >= RESET_FRAMES
+                and getattr(self.args, "conversation", False) and self.args.pause == 704):
+            # Once we've discarded an unrelated prefix, allow a fresh attempt
+            # after a short break. A live candidate always gets the full pause.
+            audio = self.gate.finish()
         if self.discard and self.gate.frames:
             # Keep the silence counter, not a recording of unrelated speech.
             del self.gate.frames[:-1]
         if self.active and index % 3 == 0 and self.live:
             emit("level", amount=round(min(1, np.sqrt(np.mean(frame**2)).item()*12), 3))
+        # During the final pause, the reader keeps capturing and scoring
+        # every frame. Start one CUDA pass while waiting for the full gap.
+        # If speech resumes, throw the guess away and decode the whole turn.
+        # Be more conservative than the gate for the tail we haven't
+        # decoded. A weak syllable or a sharp sound warrants a full pass.
+        if self.early and (probability >= .15 or np.max(np.abs(frame)) > .04):
+            self.early = None
+        if (self.active and not audio and not self.tried_early and self.gate.quiet == EARLY_FRAMES
+                and self.args.pause == 704 and getattr(self.args, "conversation", False)
+                and getattr(self.args, "device", None) == "cuda"):
+            self.tried_early = True
+            pad = [np.zeros(FRAME, dtype="float32")] * (self.gate.quiet_limit - self.gate.quiet)
+            self.early = transcribe(self.model, self.gate.frames + pad,
+                                    self.follow_args if self.followup else self.hinted)
         if audio:
             if self.active and len(audio) >= 24 * RATE // FRAME:
                 # A hard length limit can cut off a correction, negation or
@@ -207,10 +284,14 @@ class Wake:
         self.stream = None
         self.discard = False
         if not self.active:
+            if not self.args.wav and getattr(self.args, "conversation", False):
+                emit("wake-missed", stage="keyword")
             return
         self.active = False
         emit("end")
-        text, elapsed = transcribe(self.model, audio, self.follow_args if self.followup else self.hinted)
+        text, elapsed = self.early or transcribe(
+            self.model, audio, self.follow_args if self.followup else self.hinted)
+        self.early = None
         value = command(text, self.followup, self.prefix)
         # A prompt containing the complete microphone command helps with
         # accented speech but also turns sound-alikes into false wakes.
@@ -230,11 +311,8 @@ class Wake:
             raise InputMuted
         clock = time.monotonic() if self.live else self.speech_end
         if (value and getattr(self.args, "conversation", False)
-                and wake_control(value) == "talk"):
-            self.conversation = True
-            self.deadline = clock + CONVERSATION
-            emit("conversation", recorded_at=self.origin or self.onset)
-            self.origin = 0.
+                and conversation_request(value, self.prefix)):
+            self.converse(clock, self.origin or self.onset)
             return
         if value == "":
             # A follow-up like “turn on” still belongs to the original wake.
@@ -254,21 +332,36 @@ class Wake:
                 return
         elif self.followup:
             emit("unclear")
+        elif not self.args.wav and getattr(self.args, "conversation", False):
+            emit("wake-missed", stage="verification")
         self.standby()
 
 
 def listen(detector, model, args):
     wake = Wake(detector, model, args)
     check_at = time.monotonic()+3
+    after = 0.
     with source(args.wav) as stream, closing(buffered(stream, args)) as audio_frames:
         for item in audio_frames:
             if not wake.last:
                 emit("listening")
                 emit("standby")
             if args.watch_parent and not args.wav and select.select([sys.stdin], [], [], 0)[0]:
-                if not os.read(sys.stdin.fileno(), 4096):
+                control = os.read(sys.stdin.fileno(), 4096)
+                if not control:
                     return
-                wake.standby(skip=bool(wake.gate.frames))
+                # Only an explicit manual request may open a conversation.
+                # Disarm wins over coalesced messages, gaps and partial input.
+                wake.standby(skip=bool(wake.gate.frames or wake.skip_quiet))
+                if control == b"talk\n" and args.conversation:
+                    if input_muted():
+                        raise InputMuted
+                    after = time.monotonic()
+                    wake.manual_talk(after)
+            if item[3] <= after:
+                # Don't authorise queued audio from before manual activation.
+                wake.last = item[0]
+                continue
             if not args.wav and time.monotonic() >= check_at:
                 if input_muted():
                     raise InputMuted

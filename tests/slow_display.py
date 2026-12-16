@@ -18,6 +18,9 @@ class SlowDisplay(DesktopSession):
             # keeping the exact server identity check intact.
             argv = [sys.executable, "-I", "-c",
                     "import os,sys,time; time.sleep(6.5); os.execv(sys.argv[1],sys.argv[1:])", *argv]
+        if argv[0] == "/usr/bin/true":
+            assert self.properties("_NET_SUPPORTING_WM_CHECK")
+            assert self.atoms["_NET_CLIENT_LIST"] in self.root.list_properties()
         return super().spawn(argv, **kwargs)
 
 

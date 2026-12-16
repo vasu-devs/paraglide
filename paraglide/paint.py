@@ -184,10 +184,13 @@ def bubble(cr, text, x, y, maxwidth, ink, paper, scale=1., maxlines=6):
     if len(text.splitlines()) > maxlines:
         display += "…"
     label = layout(cr, display, size, width=maxwidth-38, lines=maxlines)
-    w, h = label.get_pixel_size()
+    # A centred, wrapped layout can have an inset before its widest
+    # line. Centre the logical text rectangle, including that origin.
+    _, logical = label.get_pixel_extents()
+    w, h = logical.width, logical.height
     pad = round(10*min(1.65, scale))
     surface(cr, x-w/2-17, y, w+34, h+pad*2, min(30, 18*scale+3), paper, .97)
-    cr.move_to(round(x-w/2), y+pad)
+    cr.move_to(round(x-w/2)-logical.x, y+pad-logical.y)
     color(cr, ink)
     PangoCairo.show_layout(cr, label)
     cr.new_path()

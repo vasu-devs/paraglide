@@ -41,14 +41,17 @@ def main():
     parser.add_argument("--frames", type=Path, help="New folder for synthetic test screenshots")
     parser.add_argument("--reference", type=Path, help="Also test the spoken directions on the second display")
     parser.add_argument("--wake-cues", type=Path, help="Check Hey Glide with isolated test speech on the second display")
-    parser.add_argument("--agent-cues", type=Path, help="Run a spoken task across two editors on the second display")
+    tasks = parser.add_mutually_exclusive_group()
+    tasks.add_argument("--agent-cues", type=Path, help="Run a spoken task across two editors on the second display")
+    tasks.add_argument("--launch-cues", type=Path, help="Open apps and dictate work on the second display")
     parser.add_argument("--agent-cuda", action="store_true", help="Use the NVIDIA GPU for speech and agent inference")
     parser.add_argument("--silent-clip", type=Path, help="Exercise the installed lip reader on a local test clip")
     args = parser.parse_args()
-    if args.agent_cues and (args.wake_cues or args.reference or args.silent_clip):
+    cues = args.agent_cues or args.launch_cues
+    if cues and (args.wake_cues or args.reference or args.silent_clip):
         parser.error("Run the agent check separately from the other audio and video checks.")
-    if args.agent_cuda and not (args.agent_cues and args.nvidia):
-        parser.error("--agent-cuda needs --agent-cues and --nvidia")
+    if args.agent_cuda and not (cues and args.nvidia):
+        parser.error("--agent-cuda needs --nvidia and either --agent-cues or --launch-cues")
     if os.geteuid() == 0 or sys.flags.optimize:
         parser.error("Run tests as an ordinary user with assertions enabled.")
     devices = device(args.render_node, r"/dev/dri/renderD\d+", 226, range(128, 192))
@@ -86,13 +89,13 @@ def main():
         if args.frames:
             args.frames.mkdir(mode=0o700)
         audio = []
-        if args.agent_cues:
+        if cues:
             sys.path.insert(0, str(ROOT/"tests"))
             from agent_voice import mounts
             from pipewire import audio_mounts
             from replay import voice_files
             audio = audio_mounts(None, *voice_files("large-v3-turbo" if args.agent_cuda else "base.en"))
-            audio += mounts(etc, args.agent_cues, args.agent_cuda, nested=True)
+            audio += mounts(etc, cues, args.agent_cuda, nested=True, launch=bool(args.launch_cues))
         if args.reference:
             if not args.reference.is_file():
                 parser.error("Supply a local copy of the recording.")
@@ -122,8 +125,8 @@ def main():
             if scale == "1.25":
                 output += audio
             extra = []
-            if args.agent_cues and scale == "1.25":
-                extra = ["--agent", "cuda" if args.agent_cuda else "cpu"]
+            if cues and scale == "1.25":
+                extra = ["--launch" if args.launch_cues else "--agent", "cuda" if args.agent_cuda else "cpu"]
             limit = (270 if args.silent_clip else 120) + (70 if args.wake_cues else 0)
             subprocess.run([*cmd, *output, "--", PY, "-I", "tests/hyprland.py",
                             "--nested", scale, str(args.render_node), *extra], check=True,
@@ -195,8 +198,11 @@ def nested(scale, render_node, *extra):
             subprocess.run([PY, "-I", "tests/meld.py", "--nested", scale],
                            env=env, check=True, timeout=30)
         if extra:
-            assert extra in (("--agent", "cpu"), ("--agent", "cuda")) and scale == "1.25"
+            assert len(extra) == 2 and extra[0] in ("--agent", "--launch") and extra[1] in ("cpu", "cuda")
+            assert scale == "1.25"
             cmd = [PY, "-I", "tests/agent_voice.py", "--nested"]
+            if extra[0] == "--launch":
+                cmd.append("--launch")
             if extra[1] == "cuda":
                 cmd.append("--cuda")
             env["PATH"] = "/usr/local/bin:/usr/bin:/bin"

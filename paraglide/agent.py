@@ -7,10 +7,11 @@ import sys
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 
-from .agent_model import AgentModel
-from .controls import short, validate_action
+from .agent_model import AgentModel, Proposal, Tool, describe
+from .controls import review_text, short, validate_action
 from .goals import read_only, wants_document
 from .intent import Command, Problem
+from .launch import dictation
 from .planner import encode_image, window_pixels
 from .task import MAX_STEPS, mark_for
 from .workspace import Workspace, fingerprint
@@ -41,6 +42,8 @@ class Agent:
 
     def decide(self, turn, views, document):
         self.model.image = None
+        if self.task.opts.get("control") and any(view.protected for view in views):
+            raise Problem("This private window has protected fields. Handle any password prompt yourself.")
         if self.task.opts.get("vision") and views:
             if len(views) != 1:
                 raise Problem("Vision can only use one active window. Use text mode to work across apps.")
@@ -113,7 +116,12 @@ class Agent:
             raise Problem("Please choose between one and six fields at a time.")
         draft = "\n\n".join(f"{name}\n{cmd.text}" for name, _, cmd in rows)
         self.send("draft", text=rows[0][2].text if len(rows) == 1 else draft)
-        self.task.approve(f"Set {len(rows)} field{'s' if len(rows) > 1 else ''} in {target.label}?\n\n{draft}")
+        if any(item.private_paste for _, item, _ in rows):
+            if len(rows) != 1 or proposal.tool.snap.protected or proposal.tool.snap.truncated:
+                raise Problem("Choose one empty field on an unprotected private page.")
+            self.task.approve(review_text(rows[0][2], rows[0][1], target.label))
+        else:
+            self.task.approve(f"Set {len(rows)} field{'s' if len(rows) > 1 else ''} in {target.label}?\n\n{draft}")
         self.used.add(signature)
         self.progress("Editing")
         verified = []
@@ -123,7 +131,11 @@ class Agent:
                 destination = lookup(fresh, target)
                 current = destination.recheck(item)
                 self.aim(current)
-                self.task.desktop.perform(cmd, current)
+                if current.private_paste:
+                    from .actions import fill_private_entry
+                    fill_private_entry(self.task, destination, current, cmd)
+                else:
+                    self.task.desktop.perform(cmd, current)
                 self.progress("Checking")
                 after = self.workspace.read(allow_dirty=target, edit=(current, cmd.text))
                 result = after[fresh.index(destination)]
@@ -165,6 +177,20 @@ class Agent:
         self.workspace.unchanged(views)
         self.send("document", text=text)
 
+    def dictate(self, value):
+        # A focus change must never redirect speech to another window.
+        self.workspace.targets = [self.task.target]
+        self.send("scope", windows=self.workspace.identities())
+        snap, = self.workspace.read()
+        fields = describe(snap, 4400)[2]
+        if (snap.protected or snap.truncated or len(fields) != 1
+                or "Document" not in fields or fields["Document"].value):
+            raise Problem("I need a blank, accessible document to type there. I left the app unchanged.")
+        edit = ("Document", fields["Document"], value)
+        self.edit([snap], Proposal(Tool("edit", snap), edits=(edit,)))
+        self.send("scope", windows=self.workspace.identities())
+        self.send("acted", text=self.completed[-1])
+
     def run(self, goal):
         turn = self.task.opts.get("goal") or {"request": goal}
         document = wants_document(turn["request"])
@@ -173,6 +199,12 @@ class Agent:
         self.progress("Reading")
         if not document:
             turn = self.workspace.launch(turn)
+            if turn is None:
+                return
+        if turn.get("launched"):
+            value = dictation(turn["request"], goal, self.task.source == "speech")
+            if value is not None:
+                return self.dictate(value)
         self.workspace.select(turn, document)
         self.send("scope", windows=self.workspace.identities())
         changes = 0
@@ -220,7 +252,10 @@ class Agent:
                 raise Problem("The proposed action isn't available.")
             self.send("numbers", value={})
             self.send("scope", windows=self.workspace.identities())
-            self.send("acted", text=short(" ".join(self.completed), 480))
+            # Private control has a short-lived notice above the app. Keep
+            # the latest receipt legible while retaining the full task history.
+            receipt = self.completed[-1] if self.task.opts.get("control") else " ".join(self.completed)
+            self.send("acted", text=short(receipt, 480))
             if tool.kind == "edit" and not re.search(
                     r"\b(?:then|both (?:windows|apps)|after that|next,|also (?:write|edit|fill))\b",
                     turn["request"], re.I):

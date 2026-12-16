@@ -12,9 +12,9 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def mounts(etc, folder, cuda, *, nested=False):
+def mounts(etc, folder, cuda, *, nested=False, browser=False, launch=False):
     """Add only the local model, WAVs and optional CUDA runtime to the test."""
-    from wake_samples import AGENT
+    from wake_samples import AGENT, BROWSER, LAUNCH
     args = []
 
     def bind(src, dest=None, mode="--ro-bind"):
@@ -24,12 +24,13 @@ def mounts(etc, folder, cuda, *, nested=False):
     if not nested:
         for name in ("bin", "assets"):
             bind(ROOT/name, "/app/"+name)
-    for name in (".paraglide/agent", ".paraglide/wake"):
+    for name in ((".paraglide/vision",) if browser else (".paraglide/agent", ".paraglide/wake")):
         bind(ROOT/name, "/app/"+name)
-    for name in AGENT:
+    group = "browser" if browser else "launch" if launch else "agent"
+    for name in (BROWSER if browser else LAUNCH if launch else AGENT):
         path = folder/(name+".wav")
         if not path.is_file() or path.is_symlink():
-            raise SystemExit(f"Missing test cue at {path}. Use tests/wake_samples.py --agent.")
+            raise SystemExit(f"Missing test cue at {path}. Use tests/wake_samples.py --{group}.")
         bind(path, "/cues/"+path.name)
     for path in ("/sys/devices/system/cpu", "/sys/devices/system/node"):
         if not nested and Path(path).exists():
@@ -55,6 +56,92 @@ def mounts(etc, folder, cuda, *, nested=False):
                 raise SystemExit("Unrecognised GPU device path.")
             bind(device)
     return args
+
+
+def launch_task(window, desktop, speak, wait, capture):
+    """Begin with no windows, then check real app identities and text via a separate AT-SPI client."""
+    session = window.session
+
+    def apps(name):
+        return [t for t, _, _ in desktop.windows() if t.app == name]
+
+    def documents():
+        return {t.path: next(c.value for c in desktop.observe(t).controls if "fill" in c.ops)
+                for t in apps("gnome-text-editor")}
+
+    def review(part):
+        wait(lambda: session.review or not session.worker, 90)
+        print("Review", session.review, session.notice, flush=True)
+        assert part in session.review and not window.review_blocked and "allow" in window.zones
+        return session.review
+
+    def allow():
+        window.widgets["allow"].clicked()
+
+    def start():
+        if not session.conversing:
+            speak("go")
+            wait(lambda: session.conversing)
+
+    assert not desktop.windows()
+    session.submit("Which apps can you open?")
+    wait(lambda: not session.worker)
+    assert "Text Editor" in session.scene.state.text and "Calculator" in session.scene.state.text
+    session.submit("Open Calculator and No Such App")
+    wait(lambda: not session.worker or session.review)
+    assert not session.review and "No Such App" in session.notice and not session.scene.state.text
+    session.submit("Open Calculator and Text Editor")
+    review("org.gnome.Calculator.desktop")
+    session.respond(False)
+    assert not session.worker and not desktop.windows()
+    print("PASS  Real menu discovery, missing second launcher and rejected first launch", flush=True)
+    start()
+    speak("capabilities")
+    assert not session.worker and "open apps" in session.scene.state.text
+    print("PASS  An accurate capability answer required no model or active window", flush=True)
+    speak("open")
+    first = review("org.gnome.Calculator.desktop")
+    assert "1 of 2" in first
+    speak("positive")
+    assert first == session.review and not desktop.windows()
+    allow()
+    assert "2 of 2" in review("org.gnome.TextEditor.desktop")
+    # The compositor can map a window before a second accessibility
+    # client receives the registration signal.
+    print("First launch", session.scene.state.text, flush=True)
+    wait(lambda: len(apps("gnome-calculator")) == 1, 8)
+    assert len(apps("gnome-calculator")) == 1 and not apps("gnome-text-editor")
+    allow()
+    value = review("\n\nDocument\n").split("\n\nDocument\n", 1)[1]
+    assert value.casefold().rstrip(".!") == "hello from london"
+    assert list(documents().values()) == [""]
+    allow()
+    wait(lambda: not session.worker)
+    original = documents()
+    assert list(original.values()) == [value] and "Verified" in session.scene.state.text
+    capture("opened")
+    print("PASS  One voice request opened Calculator and Text Editor and typed the approved text", flush=True)
+    start()
+    speak("newdraft")
+    review("org.gnome.TextEditor.desktop")
+    allow()
+    draft = review("\n\nDocument\n").split("\n\nDocument\n", 1)[1]
+    assert "welcome" in draft.casefold() and "design" in draft.casefold()
+    assert len(documents()) == 2
+    allow()
+    wait(lambda: not session.worker)
+    after = documents()
+    assert original.items() <= after.items() and draft in after.values() and "Verified" in session.scene.state.text
+    print("PASS  The voice agent wrote a generated welcome into a new window and kept the first intact", flush=True)
+    wait(lambda: not session.conversing)
+    speak("two")
+    for i in (1, 2):
+        assert f"{i} of 2" in review("org.gnome.Calculator.desktop")
+        allow()
+    wait(lambda: not session.worker)
+    wait(lambda: len(apps("gnome-calculator")) == 3, 8)
+    assert len(apps("gnome-calculator")) == 3 and documents() == after
+    print("PASS  Two more Calculator windows appeared and both documents were unchanged", flush=True)
 
 
 def exercise():
@@ -139,14 +226,22 @@ def exercise():
     notes.write_text(original)
     target.write_text("")
     children = []
+    launch = "--launch" in sys.argv
     with ExitStack() as stack:
-        for argv in (["mousepad", "--disable-server", str(notes)], ["gnome-text-editor", "--standalone", str(target)]):
-            process = stack.enter_context(service(argv, os.environ))
-            children.append(process)
-            owner(process, argv[0])
-            drain(.6)
-        wait(lambda: len(desktop.windows()) >= 2)
-        assert document("mousepad") == original and document("text-editor") == ""
+        if launch:
+            # The private session bus starts before the headless compositor.
+            # Supply its display to D-Bus activated apps like GNOME Text Editor.
+            assert headless or nested
+            subprocess.run(["dbus-update-activation-environment", "WAYLAND_DISPLAY", "GDK_BACKEND",
+                            "GSK_RENDERER", "XDG_RUNTIME_DIR", "NO_AT_BRIDGE"], check=True, timeout=5)
+        else:
+            for argv in (["mousepad", "--disable-server", str(notes)], ["gnome-text-editor", "--standalone", str(target)]):
+                process = stack.enter_context(service(argv, os.environ))
+                children.append(process)
+                owner(process, argv[0])
+                drain(.6)
+            wait(lambda: len(desktop.windows()) >= 2)
+            assert document("mousepad") == original and document("text-editor") == ""
         recording = stack.enter_context(loopback(wait))
         device = "cuda" if "--cuda" in sys.argv else "cpu"
         window = Overlay(None, parse_args(["wake", "--agent", "--speech-model", "/weights", "--device", device]))
@@ -165,10 +260,37 @@ def exercise():
         wait(recording)
         drain(.65)
         capture("before")
-        speak("go")
+        if launch:
+            launch_task(window, desktop, speak, wait, capture)
+            speak("mute")
+            wait(lambda: not recording())
+            session.stop(force=True)
+            assert worker.poll() is not None and model.poll() is not None
+            print("PASS  Recorder, speech worker and model closed", flush=True)
+            return
+        assert "talk" in window.zones and "compose" in window.zones
+        x, y, w, h = window.zones["talk"]
+        assert window.region.contains_point(x+w//2, y+h//2) and not session.keyboard
+        window.widgets["talk"].clicked()
+        wait(lambda: session.conversing)
+        assert session.caption() == "Listening" and session.voice.process is worker
+        assert "talk" not in window.zones and not session.keyboard
+        speak("miccheck")
+        assert not session.worker and session.conversing
+        assert "I heard you" in session.scene.state.text and "30 seconds" in session.scene.state.text
+        capture("miccheck")
+        speak("sleep")
+        wait(lambda: not session.conversing)
+        assert session.caption() == "“Hey Glide”" and recording()
+        assert "talk" in window.zones
+        print("PASS  Manual conversation answered a mic check locally and returned to standby.", flush=True)
+        speak("retry")
         assert session.conversing and session.caption() == "Listening"
+        assert not session.worker and not session.review
+        print("PASS  A repeated wake request opened just one conversation.", flush=True)
         speak("native")
         prior = check_review()
+        assert "talk" not in window.zones and not session.talk()
         capture("review")
         speak("positive")
         assert prior == session.review and not document("text-editor")
@@ -226,6 +348,7 @@ def exercise():
         print("PASS  Idle timeout in seconds", round(time.monotonic()-start, 2), flush=True)
         speak("mute")
         wait(lambda: not recording())
+        assert not session.talk()
         assert worker.poll() is not None
         session.stop(force=True)
         assert model.poll() is not None

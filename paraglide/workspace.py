@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 import re
-import time
 from collections import defaultdict
 from dataclasses import asdict, replace
 from pathlib import Path
 
 from .controls import PRIVATE, Target, norm
 from .goals import read_only
-from .intent import Problem, strip_intro
+from .intent import Problem
 
 
 def words(text):
@@ -111,45 +110,25 @@ class Workspace:
         self.targets = []
 
     def launch(self, turn):
-        """Resolve an explicit launch in the user's own words before involving a model."""
-        if any(self.task.opts.get(k) for k in ("web", "control", "pinned")) or "windows" in turn:
+        """Only the original request can launch an app. Never replay a launch during revision."""
+        from .launch import launch_text, open_apps, plan, site_address
+        if "windows" in turn or turn.get("changes"):
             return turn
-        match = re.fullmatch(r"(?:open|launch|start) ([\w +.-]{2,64}?)(?:,\s*|\s+(?:and|then)\s+)"
-                             r"(?:(?:and|then) )?(.+)", strip_intro(turn["request"]), re.I | re.S)
-        if not match:
+        value = launch_text(turn["request"])
+        if not value:
             return turn
-        from .task import installed_apps
-        name, request = match.groups()
-        candidates = installed_apps(name)
-        if not candidates:
-            return turn  # "Open the results" can still refer to an in-app control.
-        if len(candidates) != 1:
-            raise Problem("More than one app has that launcher name. Open the one you want first.")
-        app = candidates[0]
-        if hasattr(type(app), "get_boolean") and type(app).get_boolean(app, "Terminal"):
-            raise Problem("Choose a graphical app.")
-
-        def find():
-            key = words(name)
-            return [t for t, _, _ in self.desktop.windows() if key in aliases(t)
-                    and not PRIVATE.search(t.title)]
-
-        matches = find()
-        if not matches:
-            self.task.approve(f"Open {app.get_display_name()} for this task?\n{app.get_id()}")
-            self.task.send("working", text="Opening")
-            if not app.launch([], None):
-                raise Problem("The desktop declined the launch.")
-            for _ in range(40):
-                time.sleep(.2)
-                matches = find()
-                if matches:
-                    break
-        if len(matches) != 1:
-            raise Problem("I couldn't verify one matching app window. Choose the window and try again.")
-        self.task.target = matches[0]
-        self.task.send("opened", text=request)
-        return dict(turn, request=request)
+        if any(self.task.opts.get(k) for k in ("web", "control", "pinned")) and not site_address(value):
+            # Keep “open the itinerary and read the time” available in the
+            # selected app. Real app names and URLs get a local scope error.
+            try:
+                plan(value)
+            except Problem:
+                return turn
+        work = open_apps(self.task, value, allow_work=True)
+        self.task.send("opened", text=work)
+        if not work:
+            return None
+        return dict(turn, request=work, launched=True)
 
     def select(self, turn, document=False):
         previous = [Target(**t) for t in turn.get("windows", [])]

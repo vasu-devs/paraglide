@@ -201,6 +201,7 @@ class Overlay:
         self.silent = lip_ui.LipPanel(self)
         for key, label, func in (
             ("canopy", "Toggle microphone", self.toggle_voice),
+            ("talk", "Talk without a wake phrase until 30 seconds of silence", self.session.talk),
             ("compose", "Type a task", self.toggle_editor),
             ("stop", "End session", self.session.stop),
             ("mic", "Toggle microphone", self.toggle_voice),
@@ -371,8 +372,10 @@ class Overlay:
         if s.closed or not hasattr(self, "canvas"):
             return
         self.canvas.queue_draw()
+        talk = (not self.viewer and not s.editor and not s.awake and not s.conversing
+                and not s.status and not s.scene.state.mapping and not s.talk_problem())
         key = (self.w, self.h, s.editor, s.review, s.caption(), self.compact, s.keyboard, s.lips,
-               bool(s.voice), s.input_muted)
+               bool(s.voice), s.input_muted, talk)
         if key == self._layout and not force:
             return
         self._layout = key
@@ -394,6 +397,9 @@ class Overlay:
         self.zones["canopy"] = (x-31, 11, 62, 58)
         self.zones["compose"] = (x-56, 69, 79, 36)
         self.zones["stop"] = (x+23, 69, 36, 36)
+        if talk:
+            # Keep the existing typing, mute and stop targets in place.
+            self.zones["talk"] = (x-128, 69, 64, 35)
         self.review_blocked = False
         self.bar = min(self.w-28, 454)
         left = x - self.bar//2
@@ -449,7 +455,7 @@ class Overlay:
             self.draw_input(cr)
             return True
         if not s.review and not s.notice and not s.lips:
-            header = (self.bar/2, 179) if s.editor else (58, 104)
+            header = (self.bar/2, 179) if s.editor else (128 if "talk" in self.zones else 58, 104)
             p.paint_scene(cr, s.scene.state, w, h, top, header=header)
             if s.aim:
                 p.paint_mark(cr, s.aim, w, h, header)
@@ -464,6 +470,14 @@ class Overlay:
                 p.line(cr, -9, -9, 9, 9, p.INK, 5)
                 p.line(cr, -9, -9, 9, 9, p.PAPER, 2.2)
             cr.restore()
+        if "talk" in self.zones:
+            tx, ty, tw, th = self.zones["talk"]
+            p.surface(cr, tx, ty, tw, th, th/2, p.ICE, .97)
+            mid = ty+th/2
+            for i, height in enumerate((2, 5, 8, 4, 2)):
+                bx = tx+11+i*3
+                p.line(cr, bx, mid-height, bx, mid+height, p.INK, 1.6)
+            p.write(cr, "Talk", tx+42, mid, 12, p.INK, weight=600)
         p.surface(cr, x-58, 69, 116, 35, 18, "#E7F3F5", .91)
         p.write(cr, s.caption(), x-14, 86.5, 12, p.INK, width=78, weight=600)
         p.dot(cr, x+40, 86.5, 10.3, p.INK)

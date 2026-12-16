@@ -1,5 +1,6 @@
 """Private-control grammar, coordinates, isolation and approval checks."""
 from contextlib import redirect_stderr
+from dataclasses import replace
 import io
 import os
 from pathlib import Path
@@ -7,11 +8,14 @@ from types import SimpleNamespace
 import socket
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from paraglide.actions import key_names, operate, prepare, prompt
+from paraglide.actions import fill_private_entry, key_names, operate, prepare, prompt
+from paraglide.agent import Agent
 from paraglide.cli import parse_args
-from paraglide.desk import DesktopSession, line_from, subprocess_env, write_authority
+from paraglide.controls import Control, Rect, Snapshot, Target, needs_review, validate_action
+from paraglide.desk import DesktopSession, line_from, private_app, subprocess_env, write_authority
+from paraglide.desktop import A, S, browser_entry, chromium_tab
 from paraglide.intent import Command, Problem, parse, spoken
 from paraglide.scene import Scene
 from paraglide.task import Task
@@ -102,6 +106,124 @@ class Input(unittest.TestCase):
                 operate(task, parse(text), source)
                 self.assertEqual(len(reviews), int(review))
                 self.assertEqual(send.call_args.kwargs, dict(token="xyz"))
+
+
+class Browser(unittest.TestCase):
+    def setUp(self):
+        self.window = Target(71, "/window", "Brave", "Lake travel - Brave")
+        self.field = Control(1, "/city", "Destination", "entry", ("fill",), Rect(5, 25, 120, 36),
+                             private_paste=True)
+        self.snap = Snapshot(self.window, [self.field], Rect(0, 0, 640, 480))
+        self.cmd = Command("fill", "Destination", "Lisbon")
+        self.desktop = Mock(private=True)
+        self.desktop.observe.return_value = replace(self.snap, controls=[replace(self.field, focused=True)])
+        self.task = Task(self.desktop, dict(screen=[0, 0, 640, 480], control=True, hands_free=True),
+                         send=Mock(), approve=Mock())
+
+    def test_only_new_private_browser_process_gets_accessibility_options(self):
+        env = {"HOME": "/test"}
+        for app in ("/usr/bin/brave", "chromium", "google-chrome-stable"):
+            args, guest = private_app([app, "--guest"], env)
+            self.assertEqual(args, [app, "--force-renderer-accessibility=complete", "--guest"])
+            self.assertEqual(guest["ACCESSIBILITY_ENABLED"], "1")
+            existing = [app, "--force-renderer-accessibility=basic"]
+            self.assertEqual(private_app(existing, env)[0], existing)
+        for args in (["brave", "--disable-renderer-accessibility"], ["editor"], ["not-brave"]):
+            self.assertEqual(private_app(args, env), (args, env))
+        self.assertEqual(env, {"HOME": "/test"})
+
+    def test_matching_tab_memory_updates_only(self):
+        name = "Lake travel - Memory usage - 20.7 MB"
+        self.assertEqual(chromium_tab(name, self.window.title), "Lake travel")
+        for other in ("Road trip - Brave", "Lake travel", "Lake travel - Editor"):
+            self.assertEqual(chromium_tab(name, other), name)
+        for changed in ("Lake travel - Passwords", "Lake travel - Memory usage - 20.7 MB edited"):
+            self.assertEqual(chromium_tab(changed, self.window.title), changed)
+
+    def test_limited_to_empty_single_line_page_inputs(self):
+        node = Mock()
+        node.get_character_count.return_value = 0
+        node.get_parent.return_value.get_role.return_value = A.Role.DOCUMENT_WEB
+        attrs = {"tag": "input", "text-input-type": "text"}
+        node.get_attributes.return_value = attrs
+        states = {S.EDITABLE, S.FOCUSABLE, S.SINGLE_LINE, S.SHOWING}
+
+        def allowed(name="Destination", st=states):
+            return browser_entry(node, st, name, self.field.rect)
+
+        self.assertTrue(allowed())
+        for label in ("", "Password", "Access token", "Pay", "PIN"):
+            self.assertFalse(allowed(label))
+        for state in states:
+            self.assertFalse(allowed(st=states - {state}))
+        self.assertFalse(allowed(st=states | {S.READ_ONLY}))
+        for extra in ({"tag": "textarea"}, {"text-input-type": "password"}, {"id": "credit-card"},
+                      {"text-input-type": "email"}, {"autocomplete": "one-time-code"}):
+            node.get_attributes.return_value = attrs | extra
+            self.assertFalse(allowed(), extra)
+        node.get_attributes.return_value = attrs
+        node.get_character_count.return_value = 4
+        self.assertFalse(allowed())
+        node.get_character_count.return_value = 0
+        node.get_parent.return_value = None
+        self.assertFalse(allowed())
+
+    def test_no_bypass_and_one_verified_paste(self):
+        for source in ("speech", "text", "model", "lips"):
+            self.assertTrue(needs_review(self.cmd, self.field, source, hands_free=True))
+        for value in ("", " ", "x"*601, "line\nbreak", "a\tb", "a\u202eb"):
+            with self.assertRaises(Problem):
+                validate_action(replace(self.cmd, text=value), self.field)
+        with patch("paraglide.actions.control_query", side_effect=[{"token": "one"}, {}]) as query:
+            self.task.act(self.snap, self.field, self.cmd, "speech")
+        self.task.approve.assert_called_once()
+        self.assertIn("private clipboard", self.task.approve.call_args.args[0])
+        self.assertEqual([call.args[1] for call in query.call_args_list], ["preview", "apply"])
+        self.assertEqual(query.call_args.kwargs, {"token": "one"})
+        self.assertEqual(self.desktop.check_entry.call_args.args[1], "Lisbon")
+        self.desktop.perform.assert_not_called()
+
+    def test_reject_changed_target_or_focus_without_delivery(self):
+        for modified in (self.snap, replace(self.snap, protected=True), replace(self.snap, truncated=True),
+                         replace(self.snap, target=replace(self.window, pid=9)),
+                         replace(self.snap, controls=[replace(self.field, value="Paris", focused=True)]),
+                         replace(self.snap, controls=[replace(self.field, focused=True, rect=Rect(5, 50, 120, 36))])):
+            self.desktop.observe.return_value = modified
+            with patch("paraglide.actions.control_query", return_value={"token": "one"}) as query:
+                with self.assertRaises(Problem):
+                    fill_private_entry(self.task, self.snap, self.field, self.cmd)
+                self.assertEqual([call.args[1] for call in query.call_args_list], ["preview"])
+        self.task.opts["control"] = False
+        with patch("paraglide.actions.control_query") as query, self.assertRaises(Problem):
+            fill_private_entry(self.task, self.snap, self.field, self.cmd)
+        query.assert_not_called()
+
+    def test_live_access_answer_has_no_values_or_screenshot(self):
+        for question in ("Can you see my screen?", "Can you use this window?",
+                         "Do you have full access to my laptop?", "What can you click here?"):
+            self.assertEqual(spoken(question), [Command("access")])
+        for phrase in ('Type "Can you see my screen?"', "Use this window", "Can you see my screen and click Send?"):
+            self.assertNotEqual(spoken(phrase), [Command("access")])
+        self.task.opts["vision"] = True
+        with patch("paraglide.planner.window_pixels") as capture:
+            self.task.execute(Command("access"))
+        capture.assert_not_called()
+        answer = self.task.send.call_args.kwargs["text"]
+        self.assertIn("1 editable field", answer)
+        self.assertNotIn(self.field.name, answer)
+        self.assertNotIn(self.window.title, answer)
+        protected = replace(self.snap, protected=True)
+        self.desktop.observe.return_value = protected
+        self.assertIn("protected fields", self.task.access())
+        model = Mock()
+        with self.assertRaisesRegex(Problem, "protected fields"):
+            Agent(self.task, model).decide({"request": "Fill the city"}, [protected], False)
+        model.propose.assert_not_called()
+        self.task.opts["control"] = False
+        self.desktop.observe.side_effect = Problem("No matching app")
+        self.task.execute(Command("access"))
+        self.assertIn("ParaGlide Control", self.task.send.call_args.kwargs["text"])
+        self.task.approve.assert_not_called()
 
 
 class Isolation(unittest.TestCase):

@@ -54,7 +54,7 @@ def decode(detector, model, path, opts):
     with wave.open(str(path), "rb") as src:
         seconds = src.getnframes()/src.getframerate()
     args = SimpleNamespace(wav=str(path), realtime=False, watch_parent=False, pause=opts.pause,
-                           conversation=opts.agent,
+                           conversation=opts.agent, device=opts.device,
                            phrase=opts.phrase, vocabulary=opts.vocabulary, beam=3, language="en")
     with redirect_stdout(StringIO()) as buf:
         wake.monitor(detector, model, args)

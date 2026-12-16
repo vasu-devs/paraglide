@@ -34,6 +34,7 @@ STOP = {"stop", "stop now", "stop that", "stop the task", "stop this task", "can
         "cancel that", "cancel the task", "cancel this task", "cancel it", "cancel that step",
         "wait", "pause", "hold on", "never mind", "nevermind"}
 QUIT = {"end session", "end the session", "quit paraglide", "hang up", "end the call", "exit paraglide"}
+HEY_GLIDE = re.compile(r"\bhey[\s,.!?–—-]*(?:para[\s-]*)?glide\b[\s,.!?:;–—-]*", re.I)
 LOCAL = {
     "help", "hear", "clear", "undo", "answer", "style", "size", "clock",
     "railway", "refine", "suggest", "apply", "diagram", "branch", "geometry",
@@ -155,6 +156,8 @@ def parse(original: str) -> Command:
         return Command("help")
     if low in {"hear me", "hear me now", "are you listening", "hello", "hi", "are you there"}:
         return Command("hear")
+    if access_question(original):
+        return Command("access")
     if low in {"clear", "clear that", "get rid of that", "clear the screen", "clear all",
                "clear annotations", "erase that", "clear the overlay", "clear everything",
                "remove that", "hide that", "dismiss"}:
@@ -212,8 +215,16 @@ def parse(original: str) -> Command:
         return Command("check", target=unquote(m[1]))
     if m := match(r"(?:draw |show |put )?(?:a |an )?(circle|ring|rectangle|box|arrow|line|label)(?: (.+?))? (?:at|from) (\d{1,3})%?[, ]+(\d{1,3})%?(?: (?:to|size) (\d{1,3})%?[, ]+(\d{1,3})%?)?"):
         return Command("geometry", m[1].lower(), unquote(m[2] or ""), ",".join(v for v in m.groups()[2:] if v))
-    if low in {"list windows", "list apps", "show windows", "show apps", "windows", "which apps are open"}:
+    if low == "windows" or match(
+            r"(?:(?:list|show)(?: me)? (?:all )?(?:my |the )?(?:open |running )?(?:apps|windows|applications)"
+            r"|(?:which|what) (?:apps|windows|applications) (?:are (?:open|running)|can you see|do i have open)"
+            r"|what(?:'s|’s| is) (?:open|running) on (?:my|the) (?:computer|desktop|laptop))"
+            r"(?: (?:on (?:my|the) (?:computer|desktop|laptop)|right now|currently|now|please))*"):
         return Command("windows")
+    if match(r"(?:what|which) (?:installed )?(?:apps|applications|programs|windows) "
+             r"(?:can you|are you able to) (?:open|launch|start)(?: for me)?"
+             r"|(?:list|show)(?: me)? (?:my |the )?(?:installed|available) (?:apps|applications|programs)"):
+        return Command("launchers")
     if match(r"use (?:the |a |an )?(?:word|phrase|term|font|color|colour|style|tone)\b.*"):
         return Command("ask", text=original.strip())
     if fmt := format_command(s):
@@ -265,6 +276,32 @@ def parse(original: str) -> Command:
     return Command("ask", text=original.strip())
 
 
+def access_question(text: str) -> bool:
+    """Check the running session instead of asking a model to guess its permissions."""
+    value = re.sub(r"[^\w'’]+", " ", text.casefold()).strip()
+    return bool(re.fullmatch(
+        r"(?:(?:hi|hello|hey|okay|ok|so|please|(?:para ?)?glide) )*"
+        r"(?:(?:(?:can|could|do) you|are you able to) (?:see|use|control|read|interact with) "
+        r"(?:my|the|this|your|my current|the current|the active) "
+        r"(?:screen|desktop|computer|laptop|browser|app|application|window|page)"
+        r"|do you have (?:full )?access to (?:my|this|the) (?:screen|desktop|computer|laptop|app|window)"
+        r"|what can you (?:see|click|control)(?: here| on (?:my|the) screen| in this (?:app|window))?)"
+        r"(?: (?:right now|now|please))?", value))
+
+
+def mic_question(text: str) -> bool:
+    """Only direct questions about this assistant's audio input."""
+    value = re.sub(r"[^\w'’]+", " ", text.casefold()).strip().replace("’", "'")
+    return bool(re.fullmatch(
+        r"(?:(?:hi|hello|hey|okay|ok|so|please|(?:para ?)?glide) )*"
+        r"(?:(?:(?:can|could|do) you|are you able to|why (?:can't|don't) you) "
+        r"(?:hear|listen to|understand|recognize|recognise|pick up) (?:me|my voice|my audio|what i'm saying)"
+        r"|(?:are you|why (?:aren't you|are you not)) listening(?: to (?:me|my voice))?"
+        r"|(?:is (?:my|the) (?:mic|microphone|voice input|voice wake) (?:working|on|muted|off))"
+        r"|do i (?:need|have) to say (?:hey (?:para ?)?glide|the wake (?:word|phrase)) every time"
+        r"|(?:mic|microphone) (?:check|test))(?: (?:right now|now|clearly|properly|at all|please))?", value))
+
+
 def wake_control(text: str) -> str:
     """Match a complete microphone instruction, never a substring of a draft."""
     value = strip_intro(text).casefold().rstrip(" !?,.")
@@ -296,6 +333,21 @@ def voice_text(text: str, wake: str = "") -> str:
             return ""
         value = value[m.end():]
     value = re.sub(r"^(?:(?:um|uh|oh|yeah|cool|great|okay|ok|that's great)\b[, .!]+)+", "", value, flags=re.I)
+    # Continuous listening bypasses the wake detector, so Whisper may
+    # include the name, or a mic check and the request in one transcript.
+    # Only unwrap a leading address/check before an explicit launch. Never
+    # search the middle of dictation for an action or bypass a required wake.
+    request = value
+    while address := HEY_GLIDE.match(request):
+        request = request[address.end():]
+    request = re.sub(r"^(?:para[\s-]*)?glide\b[\s,.!?:;–—-]+", "", request, flags=re.I)
+    check = re.match(r"^(.{1,96}?)(?:[,.!?;]+\s*|\s+and\s+)(.+)$", request, re.I)
+    if check and mic_question(check[1]):
+        request = check[2]
+    if request != value:
+        from .launch import launch_text
+        if launch_text(request):
+            return request
     return value
 
 

@@ -56,6 +56,20 @@ AGENT = {
     "mute": "Hey Glide, mute the microphone.",
     "checklist": "Use the launch notes in Mousepad to make a checklist with two tasks and save it as a note.",
     "sleep": "Go back to sleep.",
+    "miccheck": "Can you hear my voice?",
+    "retry": "Hey Glide, stay with me. Hey Glide, stay with me.",
+}
+BROWSER = {
+    "access": "Can you see my screen?",
+    "travel": "Use the itinerary to fill the destination field with just the city.",
+    "positive": "Yes.",
+}
+LAUNCH = {
+    "go": AGENT["go"], "positive": AGENT["positive"], "mute": AGENT["mute"],
+    "capabilities": "What can you actually do for me on my computer?",
+    "open": "Can you open Calculator and a text editor and type Hello from London?",
+    "two": "Hey Glide, open two new calculator windows.",
+    "newdraft": "Open a new text editor window and write a one sentence welcome message for the design team.",
 }
 
 
@@ -97,6 +111,9 @@ if __name__ == "__main__":
     sets = cli.add_mutually_exclusive_group()
     sets.add_argument("--challenge", action="store_true", help="Also generate brand, near-miss and ordinary speech samples.")
     sets.add_argument("--agent", action="store_true", help="Generate the isolated cross-app conversation.")
+    sets.add_argument("--browser", action="store_true", help="Generate the private browser task.")
+    sets.add_argument("--launch", action="store_true", help="Generate the desktop launch task.")
     args = cli.parse_args()
     cues = PROMPTS | CHALLENGE if args.challenge else PROMPTS
-    generate(args.voice, args.folder, AGENT if args.agent else cues | EXTRA, args.speaker, args.speed, args.seed)
+    terms = AGENT if args.agent else BROWSER if args.browser else LAUNCH if args.launch else cues | EXTRA
+    generate(args.voice, args.folder, terms, args.speaker, args.speed, args.seed)

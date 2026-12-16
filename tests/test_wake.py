@@ -16,6 +16,14 @@ from paraglide.session import Session, voice_argv
 
 
 class Options(unittest.TestCase):
+    def test_live_controls_do_not_start_a_microphone(self):
+        for name in ("talk", "voice-status"):
+            args = cli.parse_args([name])
+            self.assertFalse(args.listen or args.standby or args.agent)
+            for extra in ("--listen", "--standby", "--agent", "--hands-free", "another"):
+                with self.subTest(name=name, extra=extra), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                    cli.parse_args([name, extra])
+
     def test_custom_trigger_is_explicit_and_passed_as_one_argument(self):
         for cmd in (["wake"], ["doctor", "--check-wake"], ["control", "--standby"]):
             config = cli.parse_args([*cmd, "--phrase", "Hello Computer"])
@@ -66,6 +74,35 @@ class Options(unittest.TestCase):
 
 
 class WakeWords(unittest.TestCase):
+    def test_repeated_talk_requires_complete_requests_with_the_right_name(self):
+        for text in ("  Hey Glide, stay with me. Hey Glide, stay with me.",
+                     "Hey Glide, stay with me Hey Para Glide, please keep listening.",
+                     "Hey Glide! Stay with me. Hey Glide! Stay with me. Hey Glide! Stay with me."):
+            self.assertTrue(wake.conversation_request(wake.command(text, False)), text)
+        for text in ("Hey Glide, type stay with me. Hey Glide, stay with me.",
+                     "Hey Glide, stay with me. Hey Glide, save this.",
+                     "Hey Glide, stay with me. Hey Clyde, stay with me.",
+                     "Hey Glide, stay with me. They glide, stay with me.",
+                     "Hey Glide, don't stay with me. Hey Glide, stay with me.",
+                     "Hey Glide, stay with me. Hey Glide, stop listening."):
+            self.assertFalse(wake.conversation_request(wake.command(text, False)), text)
+        self.assertIsNone(wake.command("Tell her Hey Glide, stay with me. Hey Glide, stay with me.", False))
+        custom = wake.Wake(None, None, SimpleNamespace(wav="local", realtime=False, pause=160,
+                           vocabulary="", phrase="Hello Computer")).prefix
+        self.assertTrue(wake.conversation_request("Stay with me. Hello Computer, stay with me.", custom))
+        self.assertFalse(wake.conversation_request("Stay with me. Hey Glide, stay with me.", custom))
+
+    def test_consecutive_attempts_only_strip_leading_complete_names(self):
+        for text in ("Hey Glide. Hey Glide, stay with me.", "Hey Glide. Hey Glide. Stay with me.",
+                     "Hey ParaGlide, Hey Glide, hey, Glide! Stay with me."):
+            self.assertEqual(wake_control(wake.command(text, False)), "talk")
+        self.assertEqual(wake.command("Hey Glide, hey Glide.", False), "")
+        self.assertEqual(wake.command("Hey Glide. Type Hey Glide, stay with me.", False),
+                         "Type Hey Glide, stay with me.")
+        self.assertIsNone(wake.command("Tell him, Hey Glide. Hey Glide.", False))
+        self.assertEqual(wake.command("Hey Glide. Hey Clyde, stay with me.", False),
+                         "Hey Clyde, stay with me.")
+
     def test_whole_prefix(self):
         for text in ("Hey Glide", "Hey, Glide.", "HEYGLIDE!", "Hey Para Glide?", "Hey Paraglide, turn on."):
             self.assertEqual(wake.command(text, False), "")
@@ -170,6 +207,80 @@ class GateTests(unittest.TestCase):
         self.send(8, .9)
         self.send(6, .05)
 
+    def cuda_turn(self):
+        self.wake.args.conversation = True
+        self.wake.args.device = "cuda"
+        self.wake.args.pause = 704
+        self.wake.standby()
+        self.hit, self.ready = "wake", True
+        self.send(14, .88)
+        self.send(9, .02)
+
+    def test_overlap_waits_for_full_pause_and_reuses_clean_decode(self):
+        self.decode.return_value = ("Hey Glide, stay with me.", 400)
+        self.cuda_turn()
+        self.assertEqual(self.decode.call_count, 1)
+        self.send(12, .02)
+        self.assertFalse(self.wake.conversation)
+        self.assertNotIn("conversation", [k for k, _ in self.events])
+        self.send(1, .02)
+        self.assertTrue(self.wake.conversation)
+        self.assertEqual(self.decode.call_count, 1)
+
+    def test_resumed_speech_invalidates_early_words(self):
+        self.decode.side_effect = [("Hey Glide, stay with me.", 300),
+                                   ("Hey Glide, don't save it.", 320)]
+        self.cuda_turn()
+        self.send(9, .48)
+        self.send(22, .01)
+        self.assertFalse(self.wake.conversation)
+        self.assertEqual(self.decode.call_count, 2)
+        self.assertEqual([v["text"] for k, v in self.events if k == "transcript"], ["don't save it."])
+
+    def test_uncertain_tail_requires_the_full_utterance(self):
+        self.decode.side_effect = [("Hey Glide, stay with me.", 300), ("Hey Guide.", 310)]
+        self.cuda_turn()
+        self.send(1, .2)  # Below the voice activity threshold but not clear silence.
+        self.send(12, .01)
+        self.assertFalse(self.wake.conversation)
+        self.assertEqual(self.decode.call_count, 2)
+        self.assertEqual(self.events[-1][0], "standby")
+
+    def test_cancel_or_gap_during_early_pass_never_authorizes_audio(self):
+        self.decode.return_value = ("Hey Glide.", 300)
+        for reset in ("gap", "disarm"):
+            self.cuda_turn()
+            if reset == "gap":
+                self.wake.feed(self.wake.last+8, self.zero, .01, 11)
+            else:
+                self.wake.standby(skip=True)
+            self.send(35, .02)
+            self.speak()
+            self.assertIsNone(self.wake.early)
+        self.assertFalse({"awake", "transcript", "conversation"} & {k for k, _ in self.events})
+
+    def test_faint_prefix_gets_one_bounded_retry_and_still_needs_whisper(self):
+        self.wake.args.conversation = True
+        self.zero[:] = .005
+        self.decode.return_value = ("Hey Clyde. Stay with me.", 42)
+        with patch.object(self.wake, "detect", side_effect=lambda samples, end: samples.max() > .06):
+            self.speak()
+        self.assertEqual(self.decode.call_count, 1)
+        self.assertAlmostEqual(float(np.max(self.decode.call_args.args[1])), .005)
+        self.assertEqual(self.detector.create_stream.call_count, 2)
+        self.assertFalse(self.wake.conversation)
+        self.assertNotIn("transcript", [k for k, _ in self.events])
+
+    def test_no_gain_retry_for_a_late_or_normal_volume_prefix(self):
+        self.wake.args.conversation = True
+        self.zero[:] = .005
+        self.stamp = .95
+        self.speak("wake")
+        self.zero[:] = .2
+        self.speak()
+        self.assertEqual(self.detector.create_stream.call_count, 2)
+        self.decode.assert_not_called()
+
     def test_ordinary_speech_bounded_and_never_decoded(self):
         self.send(1200, .90)
         self.assertLessEqual(len(self.wake.gate.frames), 1)
@@ -228,6 +339,84 @@ class GateTests(unittest.TestCase):
         self.assertFalse(self.wake.conversation)
         self.speak()
         self.assertEqual(self.decode.call_count, 4)
+
+    def test_full_retries_open_one_conversation_and_never_reach_the_agent(self):
+        self.wake.args.conversation = True
+        self.decode.return_value = ("Hey Glide, stay with me. Hey Glide, stay with me.", 8)
+        self.speak("wake")
+        self.assertTrue(self.wake.conversation)
+        self.assertEqual([event for event, _ in self.events], ["start", "end", "conversation"])
+
+    def test_talk_during_speech_only_announces_listening_after_a_clean_gap(self):
+        self.wake.args.conversation = True
+        self.wake.standby(skip=True)
+        self.wake.manual_talk(0.)
+        self.assertEqual(self.events[-1][0], "pause-for-talk")
+        self.send(3, .03)
+        self.send(14, .9)
+        self.send(4, .03)
+        self.assertFalse(self.wake.conversation)
+        self.decode.assert_not_called()
+        self.send(1, .03)
+        self.assertEqual(self.events[-1], ("conversation", {"recorded_at": 0.}))
+        self.assertAlmostEqual(self.wake.deadline, 22*.032+30)
+        self.decode.return_value = ("Can you hear my voice?", 8)
+        self.speak()
+        self.assertEqual([d["text"] for k, d in self.events if k == "transcript"], ["Can you hear my voice?"])
+
+    def test_deferred_talk_expires_or_disarms_without_accepting_a_late_turn(self):
+        self.wake.args.conversation = True
+        for reset in ("timeout", "cancel", "gap"):
+            self.events.clear()
+            self.wake.standby(skip=True)
+            self.wake.manual_talk(self.wake.last*.032)
+            if reset == "timeout":
+                self.send(100, .8)
+                self.assertIn(("talk-timeout", {}), self.events)
+            elif reset == "cancel":
+                self.wake.standby(skip=True)
+            else:
+                i = self.wake.last+7
+                self.wake.feed(i, self.zero, .8, i*.032)
+            self.send(8, .03)
+            self.speak()
+            self.assertIsNone(self.wake.talk_at)
+            self.assertNotIn("conversation", [k for k, _ in self.events])
+            self.decode.assert_not_called()
+
+    def test_only_rejected_prefixes_can_reset_at_a_short_pause(self):
+        self.wake.args.conversation = True
+        self.wake.args.pause = 704
+        self.wake.standby()
+        self.send(85, .85)
+        self.assertTrue(self.wake.discard)
+        self.send(9, .03)
+        self.assertTrue(self.wake.discard)
+        self.send(1, .03)
+        self.assertFalse(self.wake.discard or self.wake.gate.frames)
+        self.decode.assert_not_called()
+        self.decode.return_value = ("Hey Glide, stay with me.", 5)
+        self.hit, self.ready = "wake", True
+        self.send(35, .85)
+        self.send(10, .03)
+        self.assertTrue(self.wake.active)
+        self.assertFalse(self.wake.conversation)
+        self.send(12, .03)
+        self.assertTrue(self.wake.conversation)
+        self.decode.assert_called_once()
+
+    def test_live_misses_report_stage_only_and_never_forward_rejected_words(self):
+        self.wake.args.conversation = True
+        self.wake.args.wav = None
+        with patch("paraglide.wake.input_muted", return_value=False):
+            self.speak()
+            self.decode.assert_not_called()
+            self.decode.return_value = ("Hey Clyde, write a note.", 10)
+            self.speak("wake")
+        self.assertEqual([e for k, e in self.events if k == "wake-missed"],
+                         [{"stage": "keyword"}, {"stage": "verification"}])
+        self.assertFalse(any("text" in e for _, e in self.events))
+        self.assertFalse(self.wake.conversation or self.wake.deadline)
 
     def test_sleep_cancel_mute_and_capture_error_end_conversation(self):
         self.wake.args.conversation = True
@@ -295,6 +484,112 @@ class GateTests(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
+    def test_continuous_mic_reply_expires_before_the_next_result(self):
+        s = Session(cli.parse_args(["listen", "--agent"]), Mock(), Mock())
+        self.addCleanup(s.stop, True)
+        worker = s.voice = Mock()
+        s.voice_event(worker, {"event": "listening"})
+        s.submit("Can you hear my voice?", source="speech")
+        self.assertIn("without a wake phrase", s.scene.state.text)
+        s.voice_event(worker, {"event": "start"})
+        self.assertFalse(s.scene.state.text)
+        s.voice_event(worker, {"event": "end"})
+        s.voice_event(worker, {"event": "unclear"})
+        self.assertNotIn("heard you", s.scene.state.text)
+        s.submit("Can you hear me?", source="speech")
+        s.scene.say("Keep the draft")
+        s.voice_event(worker, {"event": "start"})
+        self.assertEqual(s.scene.state.text, "Keep the draft")
+
+    def test_pause_cue_does_not_claim_to_listen_or_survive_a_mute(self):
+        s = Session(cli.parse_args(["wake", "--agent"]), Mock(), Mock())
+        self.addCleanup(s.stop, True)
+        worker = s.voice = Mock()
+        s.voice_event(worker, {"event": "listening"})
+        s.voice_event(worker, {"event": "pause-for-talk"})
+        self.assertEqual(s.caption(), "Pause…")
+        self.assertIn("Pause briefly", s.mic_status())
+        self.assertFalse(s.talk())
+        s.voice_event(worker, {"event": "conversation", "recorded_at": 1.})
+        self.assertEqual(s.caption(), "Listening")
+        s.voice_event(worker, {"event": "standby"})
+        s.voice_event(worker, {"event": "pause-for-talk"})
+        s.voice_event(worker, {"event": "input-muted"})
+        self.assertFalse(s.waiting_for_quiet or s.conversing)
+        self.assertEqual(s.caption(), "Mic muted")
+
+    def test_voice_status_reports_short_lived_misses_and_busy_states(self):
+        s = Session(cli.parse_args(["wake", "--agent"]), Mock(), Mock())
+        self.addCleanup(s.stop, True)
+        worker = s.voice = Mock()
+        s.voice_event(worker, {"event": "listening"})
+        with patch("paraglide.session.time.monotonic", return_value=100) as clock:
+            s.voice_event(worker, {"event": "wake-missed", "stage": "keyword"})
+            self.assertIn("missed", s.mic_status())
+            self.assertEqual(s.caption(), "“Hey Glide”")
+            self.assertFalse(s.notice)
+            clock.return_value = 121
+            self.assertNotIn("missed", s.mic_status())
+            s.voice_event(worker, {"event": "wake-missed", "stage": "verification"})
+            self.assertIn("wasn't confirmed", s.mic_status())
+            s.voice_event(worker, {"event": "start"})
+            self.assertIn("Processing speech", s.mic_status())
+            s.voice_event(worker, {"event": "standby"})
+            self.assertNotIn("wasn't confirmed", s.mic_status())
+            s.review = "Private pending request"
+            self.assertIn("review", s.mic_status())
+            self.assertNotIn("Private", s.mic_status())
+            self.assertFalse(s.talk())
+            worker.send.assert_not_called()
+
+    def test_talk_only_with_a_ready_agent_and_no_review(self):
+        for argv in (["wake"], ["agent", "--listen"], ["wake", "--agent"]):
+            s = Session(cli.parse_args(argv), Mock(), Mock())
+            self.addCleanup(s.stop, True)
+            self.assertFalse(s.talk())
+            worker = s.voice = Mock()
+            self.assertFalse(s.talk())
+            s.listening = True
+            for field in ("input_muted", "review", "speaking", "decoding", "worker"):
+                old = getattr(s, field)
+                setattr(s, field, True)
+                self.assertFalse(s.talk())
+                setattr(s, field, old)
+            worker.send.assert_not_called()
+            if argv == ["wake", "--agent"]:
+                self.assertTrue(s.talk())
+                self.assertFalse(s.conversing)
+                worker.send.assert_called_once_with("talk")
+                s.voice_event(worker, dict(event="conversation", recorded_at=s._speech_cutoff+.02))
+                self.assertTrue(s.conversing)
+                s.interrupt()
+                self.assertFalse(s.conversing)
+            else:
+                self.assertFalse(s.talk())
+
+    def test_mic_questions_use_real_state_and_skip_the_task_model(self):
+        s = Session(cli.parse_args(["wake", "--agent", "--phrase", "Hello Computer"]), Mock(), Mock())
+        self.addCleanup(s.stop, True)
+        with patch("paraglide.session.Worker") as task:
+            s.submit("Can you hear my voice?")
+            self.assertIn("microphone is off", s.scene.state.text)
+            worker = s.voice = Mock()
+            s.voice_event(worker, {"event": "input-muted"})
+            s.submit("Are you listening?")
+            self.assertIn("Unmute", s.scene.state.text)
+            s.voice_event(worker, {"event": "listening"})
+            s.submit("Do I need to say Hey Glide every time?")
+            self.assertIn("Hello Computer, stay with me", s.scene.state.text)
+            s.voice_event(worker, dict(event="conversation", recorded_at=s._speech_cutoff+.01))
+            for question in ("Can you hear my voice?", "Can you listen to me?", "Why aren't you listening?",
+                             "Can you hear me now?", "Is my microphone working?", "Can you understand me?"):
+                s.submit(question, source="speech")
+                self.assertIn("I heard you", s.scene.state.text, question)
+                self.assertIn("30 seconds", s.scene.state.text)
+            task.assert_not_called()
+            s.submit("Write a message asking if you can hear my voice.", source="speech")
+            task.assert_called_once()
+
     def test_change_phrase_restarts_only_the_wake_worker(self):
         session = Session(cli.parse_args(["wake"]), Mock(), Mock())
         old = session.voice = Mock()

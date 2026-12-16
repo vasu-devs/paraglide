@@ -176,6 +176,8 @@ class Proposal:
 class AgentModel:
     def __init__(self, options):
         self.client = Planner(options["model"], options["port"], options.get("vision", False))
+        self.by_voice = options.get("source") == "speech"
+        self.can_launch = not any(options.get(k) for k in ("control", "web", "pinned"))
         self.image = None
 
     def chat(self, instruction, data, fields, tokens):
@@ -278,10 +280,11 @@ class AgentModel:
             return self.gather(options, data)
         if len(options) == 1 and WRITE.search(request):
             name, tool = next(iter(options.items()))
-            if tool.kind == "edit" and (named or completed):
+            if tool.kind == "edit" and (named or completed or
+                    (turn.get("launched") and set(tool.fields) == {"Document"})):
                 return prepare(name, tool)
         options["answer"] = Tool("answer")
-        if snapshots and not readonly:
+        if snapshots and not readonly and (completed or re.search(r"\b(?:wait|watch|monitor|until)\b", request, re.I)):
             options["wait"] = Tool("wait")
         if completed:
             options["done"] = Tool("done")
@@ -302,8 +305,16 @@ class AgentModel:
         if tool.kind == "edit":
             return prepare(choice, tool)
         if tool.kind == "answer":
+            voice = ""
+            if self.by_voice and re.search(r"\b(?:listen\w*|hear\w*|mic|microphone|voice|audio)\b", request, re.I):
+                voice = ("ParaGlide transcribed this spoken request locally. You receive its text. "
+                         "Do not infer the current mic state or claim that ParaGlide cannot take speech. ")
+            scope = ("The user can ask ParaGlide directly to open installed apps, for example 'Open Calculator'. "
+                     if self.can_launch else "This session cannot launch apps outside its selected window. ")
             result = self.chat(
-                "Give the user a concise answer. Use only the supplied evidence for questions about "
+                "You speak for ParaGlide, a Linux voice agent. It can perform reviewed clicks and edits "
+                "in accessible apps and create new text notes. It cannot run arbitrary shell commands. "
+                + scope + voice + "Give the user a concise answer. Use only the supplied evidence for questions about "
                 "their apps. If information is missing, ask one specific question. "
                 "If asked to compose text with no available destination, give the draft itself. "
                 "Do not claim anything was changed or saved.", data, {"reply": TEXT}, 360)

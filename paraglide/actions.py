@@ -134,6 +134,31 @@ def control_query(send, operation, **data):
     return response
 
 
+def fill_private_entry(task, snap, item, cmd):
+    """Deliver one already reviewed field edit, only to our own X server."""
+    from .controls import validate_action
+    from .workspace import fingerprint
+    r = snap.bounds
+    if (not task.opts.get("control") or not item.private_paste or not task.desktop.private
+            or snap.protected or snap.truncated or not r or not item.rect
+            or task.screen.intersect(r) != r or item.rect.intersect(r) != item.rect):
+        raise Problem("Choose an empty field in a fully visible, unprotected private window.")
+    validate_action(cmd, item)
+    expected = [snap.target.pid, snap.target.title, r.x, r.y, r.w, r.h]
+    paste = Command("append", text=cmd.text)
+    preview = control_query(task.send, "preview", command=asdict(paste), expected=expected)
+    task.desktop.focus_empty_entry(item)
+    fresh = task.desktop.observe(snap.target)
+    current = fresh.recheck(item)
+    if (not current.focused or current.rect != item.rect or fresh.bounds != r
+            or fingerprint([snap]) != fingerprint([fresh])):
+        raise Problem("The private page or field changed when focused. Nothing was pasted.")
+    task.desktop.check_entry(current)
+    control_query(task.send, "apply", token=preview["token"])
+    task.desktop.check_entry(current, cmd.text)
+    return f"Verified {item.label} in {snap.target.label}."
+
+
 def operate(task, cmd, source, *, window=None, verify=None, description=""):
     """Prepare and review using the exact same virtual display and target."""
     screen = task.screen
